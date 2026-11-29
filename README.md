@@ -1,14 +1,27 @@
-# OpenDial
+<!-- header:start -->
+<h1 align="center">OpenDial</h1>
 
-<!-- posters:start -->
 <p align="center">
-  <img src="docs/posters/android.png" alt="OpenDial – Android" width="460">
+  <a href="https://redzikowski.com/portfolio/opencall"><img src="docs/readme/icon.png" alt="OpenDial" width="128" height="128"></a>
 </p>
 
-<p align="center"><a href="https://redzikowski.com/portfolio/opencall">redzikowski.com/portfolio/opencall</a></p>
-<!-- posters:end -->
+<p align="center">
+  <strong>Pełna aplikacja telefonu: klawiatura z T9, ekran rozmowy, konferencje, kontakty i blokowanie numerów.</strong><br>
+  <em>A complete phone app: T9 dialler, in-call screen, conference calls, contacts and number blocking.</em>
+</p>
 
-<img src="artwork/app-icon.png" alt="OpenDial" width="128" />
+<p align="center">
+  <a href="https://redzikowski.com/portfolio/opencall"><img alt="download" src="https://img.shields.io/github/v/release/BlackSingularities/OpenDial?label=download&color=fe7d37&filter=v*"></a>
+  <a href="https://buycoffee.to/adamredzikowski"><img alt="support buycoffee.to" src="https://img.shields.io/badge/support-buycoffee.to-ff5f5f"></a>
+  <img alt="Android 10+" src="https://img.shields.io/badge/Android-10%2B-34A853">
+</p>
+
+<p align="center">
+  <img src="docs/readme/screenshot-1.webp" alt="Historia połączeń z nieodebranymi i filtrami" width="260">
+  <img src="docs/readme/screenshot-2.webp" alt="Kontakty z indeksem alfabetycznym" width="260">
+  <img src="docs/readme/screenshot-3.webp" alt="OpenDial – Historia (Android)" width="260">
+</p>
+<!-- header:end -->
 
 **Otwarta aplikacja do połączeń i kontaktów dla Androida** – pełny ekran rozmowy, klawiatura z wyszukiwaniem T9, historia połączeń, kontakty z edytorem i vCard, blokowanie numerów, konferencje i statystyki. Bez reklam, bez śledzenia, bez kont.
 
@@ -173,3 +186,13 @@ Bez tych sekretów CI nadal zbuduje APK – podpisze je kluczem debug, ale wtedy
 ## Licencja
 
 MIT – patrz [LICENSE](LICENSE).
+
+## Plakaty
+
+<!-- posters:start -->
+<p align="center">
+  <img src="docs/posters/android.png" alt="OpenDial – Android" width="460">
+</p>
+
+<p align="center"><a href="https://redzikowski.com/portfolio/opencall">redzikowski.com/portfolio/opencall</a></p>
+<!-- posters:end -->
