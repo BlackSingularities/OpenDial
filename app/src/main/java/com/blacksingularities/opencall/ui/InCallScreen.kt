@@ -86,6 +86,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -104,6 +105,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
@@ -240,9 +242,15 @@ fun InCallScreen(
                 }
             }
 
-            Spacer(Modifier.weight(0.6f))
-            CallerHeader(shown, primary == null, settings)
-            Spacer(Modifier.weight(1f))
+            // Nagłówek dostaje tylko miejsce, które zostaje po przyciskach. Column mierzy elementy
+            // bez wagi jako pierwsze, więc panel z przyciskiem „Rozłącz” zawsze mieści się w całości,
+            // a na niskich ekranach (albo przy powiększonej czcionce) zmniejsza się awatar.
+            BoxWithConstraints(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = BiasAlignment(0f, -0.25f),
+            ) {
+                CallerHeader(shown, primary == null, settings, room = maxHeight)
+            }
 
             AnimatedContent(
                 targetState = when {
@@ -430,18 +438,28 @@ private fun stateText(c: CallView): String = when {
 
 /** Imię, numer, typ numeru, stan i licznik czasu rozmowy. */
 @Composable
-private fun CallerHeader(c: CallView, ended: Boolean, settings: AppSettings) {
+private fun CallerHeader(c: CallView, ended: Boolean, settings: AppSettings, room: Dp = Dp.Infinity) {
     val pulse = rememberInfiniteTransition(label = "ring")
     val scale by pulse.animateFloat(1f, 1.05f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "ringScale")
     val wave by pulse.animateFloat(0f, 1f, infiniteRepeatable(tween(1800)), label = "wave")
     val waves = (c.ringing || c.dialing) && !ended
     val waveColor = if (c.ringing) Palette.Answer else Color.White
+    // Mało miejsca (niski ekran, duża czcionka): mniejszy awatar i węższe kręgi, a przy bardzo
+    // ciasnym układzie sam tekst – przyciski pod spodem nigdy nie są ściskane.
+    val compact = room < 340.dp
+    val showAvatar = room >= 220.dp
     // W trakcie rozmowy awatar ustępuje miejsca przełącznikom; przy dzwonieniu jest największy.
-    val avatarSize by animateDpAsState(if (c.ringing || c.dialing) 132.dp else 112.dp, tween(400), label = "avatar")
+    val targetAvatar = when {
+        compact -> 72.dp
+        c.ringing || c.dialing -> 132.dp
+        else -> 112.dp
+    }
+    val avatarSize by animateDpAsState(targetAvatar, tween(400), label = "avatar")
+    val ring = if (compact) 28.dp else 76.dp
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
+        if (showAvatar) Box(
             Modifier
-                .size(avatarSize + 76.dp)
+                .size(avatarSize + ring)
                 .drawBehind {
                     val base = avatarSize.toPx() / 2
                     // Delikatna obwódka dookoła awatara – zdjęcie i inicjały nie zlewają się z tłem.

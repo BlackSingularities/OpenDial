@@ -1,5 +1,9 @@
 # Zmiany
 
+## 1.1.5
+
+- **Przycisk „Rozłącz” znowu widoczny**: na niższych ekranach i przy powiększonej czcionce lub rozmiarze wyświetlania ekran rozmowy nie mieścił się w pionie, a ściskany był właśnie przycisk rozłączania – aż do niewidocznego czarnego pola. Teraz przyciski zawsze mieszczą się w całości, a gdy brakuje miejsca, mniejszy jest awatar rozmówcy (a w bardzo ciasnym układzie zostają same imię i numer).
+
 ## 1.1.4
 
 - Ekran połączenia przychodzącego: stan połączenia małą etykietą nad imieniem, większy awatar z subtelną obwódką i rozchodzącymi się kręgami. Wyciszenie dzwonka i wiadomość jako kafelki jak w widoku kontaktu, a odbierz i odrzuć jako szerokie pigułki jak przycisk połączenia w klawiaturze.
