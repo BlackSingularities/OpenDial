@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -300,7 +302,8 @@ private fun CallRow(vm: AppViewModel, g: CallGroup, expanded: Boolean, onTap: ()
             }
         }
         AnimatedVisibility(expanded) {
-            Column(Modifier.padding(start = 66.dp, end = 10.dp, bottom = 10.dp)) {
+            Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
+                Column(Modifier.padding(start = 56.dp)) {
                 g.entries.take(6).forEach { x ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
                         Icon(kindIcon(x.kind), null, tint = if (x.kind == CallKind.MISSED) Palette.Record else Palette.TextDim, modifier = Modifier.size(13.dp))
@@ -312,7 +315,9 @@ private fun CallRow(vm: AppViewModel, g: CallGroup, expanded: Boolean, onTap: ()
                         )
                     }
                 }
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                }
+                // Przyciski na całą szerokość karty, także pod awatarem.
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     g.entries.firstOrNull { it.voicemailUri != null }?.let { v ->
                         val playing = VoicemailPlayer.playingId == v.id
                         QuickAction(
@@ -416,18 +421,19 @@ private fun CallTile(vm: AppViewModel, g: CallGroup, columns: Int, onTap: () -> 
 }
 
 @Composable
-private fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(
+private fun RowScope.QuickAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
         Modifier
+            .weight(1f)
             .reactive(label, pressScale = 0.94f, onClick = onClick)
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(16.dp))
             .background(Palette.Fg.copy(alpha = 0.09f))
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, null, tint = Palette.Fg, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Icon(icon, null, tint = Palette.Fg, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
