@@ -1,5 +1,10 @@
 # Zmiany
 
+## 1.1.6
+
+- Obok „Postaw kawę” jest teraz także link PayPal do wsparcia rozwoju.
+- Ostatnie połączenia: przyciski szybkich akcji zajmują całą szerokość karty, także pod awatarem.
+
 ## 1.1.5
 
 - **Przycisk „Rozłącz” znowu widoczny**: na niższych ekranach i przy powiększonej czcionce lub rozmiarze wyświetlania ekran rozmowy nie mieścił się w pionie, a ściskany był właśnie przycisk rozłączania – aż do niewidocznego czarnego pola. Teraz przyciski zawsze mieszczą się w całości, a gdy brakuje miejsca, mniejszy jest awatar rozmówcy (a w bardzo ciasnym układzie zostają same imię i numer).
