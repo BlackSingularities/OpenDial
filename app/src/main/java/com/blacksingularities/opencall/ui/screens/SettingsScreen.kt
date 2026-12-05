@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -287,6 +288,9 @@ fun SettingsScreen(vm: AppViewModel, onRequestRole: () -> Unit) {
             }
             ActionRow(Icons.Rounded.LocalCafe, tr("Postaw kawę"), tr("Wesprzyj rozwój na buycoffee.to")) {
                 vm.openIntent(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://buycoffee.to/adamredzikowski")))
+            }
+            ActionRow(Icons.Rounded.Payments, "PayPal", tr("Wesprzyj rozwój przez PayPal")) {
+                vm.openIntent(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://paypal.me/AdamRedzikowski")))
             }
         }
 
