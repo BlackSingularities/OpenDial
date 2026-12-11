@@ -143,7 +143,8 @@ private fun OngoingCallBar(): Boolean {
             color = Palette.Ink,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
     return true

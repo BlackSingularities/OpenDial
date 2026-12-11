@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PhoneForwarded
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FlightTakeoff
@@ -438,14 +440,23 @@ private fun RecordCard(vm: AppViewModel, r: AiRecord) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(verdictColor(r)))
             Spacer(Modifier.width(8.dp))
-            Text(who, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.Fg, modifier = Modifier.weight(1f), maxLines = 1)
+            Text(who, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.Fg, modifier = Modifier.weight(1f))
             Text(Format.relative(r.at), fontSize = 11.sp, color = Palette.TextDim)
         }
         Text(verdictLabel(r), fontSize = 11.sp, color = verdictColor(r), fontWeight = FontWeight.SemiBold)
-        r.summary?.let { Text(it, fontSize = 13.sp, color = Palette.Fg, lineHeight = 18.sp) }
+        r.summary?.let { SelectionContainer { Text(it, fontSize = 13.sp, color = Palette.Fg, lineHeight = 18.sp) } }
         if (open) {
-            if (r.caller != null && r.number.isNotBlank()) Text(PhoneText.pretty(r.number), fontSize = 12.sp, color = Palette.TextDim)
-            r.transcript?.let { Text(it, fontSize = 12.sp, color = Palette.TextDim, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp)) }
+            if (r.number.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SelectionContainer(Modifier.weight(1f)) {
+                        Text(PhoneText.pretty(r.number), fontSize = 14.sp, color = Palette.TextDim)
+                    }
+                    RoundIcon(Icons.Rounded.ContentCopy, tr("Kopiuj numer")) { vm.copy(r.number) }
+                }
+            }
+            r.transcript?.let {
+                SelectionContainer { Text(it, fontSize = 12.sp, color = Palette.TextDim, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp)) }
+            }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (r.number.isNotBlank()) {

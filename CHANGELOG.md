@@ -1,5 +1,11 @@
 # Zmiany
 
+## 1.1.7
+
+- **Powiadomienia bez ucinania**: po rozwinięciu widać całą treść – nazwę razem z numerem, powód blokady, pełną listę urodzin, a przy kilku nieodebranych każde z nich z godziną.
+- **„Kopiuj” w powiadomieniach**: jedno dotknięcie kopiuje numer i otwiera okno z całą treścią, w którym można zaznaczyć i skopiować dowolny fragment. Działa przy nieodebranych, zablokowanych, trwającej rozmowie i wynikach asystenta AI.
+- Historia asystenta: numer, streszczenie i transkrypcję można zaznaczać i kopiować.
+
 ## 1.1.6
 
 - Obok „Postaw kawę” jest teraz także link PayPal do wsparcia rozwoju.

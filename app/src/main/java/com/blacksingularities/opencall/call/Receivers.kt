@@ -5,10 +5,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.telecom.TelecomManager
+import android.text.format.DateFormat
 import com.blacksingularities.opencall.data.BlockRepo
+import com.blacksingularities.opencall.data.CallKind
 import com.blacksingularities.opencall.data.CallLogRepo
 import com.blacksingularities.opencall.data.ContactsRepo
 import com.blacksingularities.opencall.data.SettingsStore
+import java.util.Date
 
 /** Akcje z powiadomień: odrzuć, rozłącz, oddzwoń, nieodebrane obejrzane. */
 class CallActionReceiver : BroadcastReceiver() {
@@ -67,8 +70,23 @@ class MissedCallReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             val name = runCatching { ContactsRepo(context).lookup(number)?.name }.getOrNull()
-            CallNotifications.missed(context, count, number, name)
+            val recent = if (count > 1) runCatching { recentMissed(context, count) }.getOrDefault(emptyList()) else emptyList()
+            CallNotifications.missed(context, count, number, name, recent)
             pending.finish()
         }.start()
+    }
+
+    /** Nowe nieodebrane z rejestru, najnowsze na górze (tyle, ile mieści rozwinięte powiadomienie). */
+    private fun recentMissed(context: Context, count: Int): List<CallNotifications.Missed> {
+        val contacts = ContactsRepo(context)
+        val format = DateFormat.getTimeFormat(context)
+        return CallLogRepo(context).load(limit = 200)
+            .filter { it.kind == CallKind.MISSED && it.isNew }
+            .take(minOf(count, 8))
+            .map { e ->
+                val number = if (e.hidden) "" else e.number
+                val name = number.takeIf { it.isNotBlank() }?.let { contacts.lookup(it)?.name ?: e.name }
+                CallNotifications.Missed(number, name, format.format(Date(e.date)))
+            }
     }
 }

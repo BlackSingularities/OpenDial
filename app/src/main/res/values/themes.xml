@@ -11,6 +11,13 @@
         <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
     </style>
 
+    <!-- Okno „Kopiuj” z powiadomienia: samo okno dialogowe, pod spodem widać bieżącą aplikację. -->
+    <style name="Theme.OpenDial.Copy">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <!-- Wiersz widżetu ulubionych: nazwa w zaokrąglonym polu, dotknięcie dzwoni. -->
     <style name="WidgetFavorite">
         <item name="android:layout_width">match_parent</item>

@@ -135,6 +135,15 @@
             android:theme="@style/Theme.OpenDial.Call"
             android:turnScreenOn="true" />
 
+        <!-- „Kopiuj” z powiadomienia: okno z zaznaczalną treścią nad bieżącą aplikacją. -->
+        <activity
+            android:name=".ui.CopyActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.OpenDial.Copy" />
+
         <!-- Ekran rozmowy: Telecom wiąże tę usługę, gdy OpenDial jest domyślną aplikacją telefonu. -->
         <service
             android:name=".call.CallService"

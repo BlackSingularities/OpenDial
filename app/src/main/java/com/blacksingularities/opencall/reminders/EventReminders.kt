@@ -107,12 +107,12 @@ object EventReminders {
         if (single != null) {
             b.setContentTitle(if (single.birthday) tr("Dziś urodziny: {0}", single.name) else tr("Dziś: {0}", single.name))
             b.setContentText(describe(single))
+            b.setStyle(Notification.BigTextStyle().bigText("${single.name}\n${describe(single)}"))
         } else {
             b.setContentTitle(tr("Dzisiejsze okazje: {0}", events.size))
             b.setContentText(events.joinToString(", ") { it.name })
-            val style = Notification.InboxStyle()
-            events.take(6).forEach { style.addLine("${it.name} – ${describe(it)}") }
-            b.setStyle(style)
+            // Nie InboxStyle: tam każdy wiersz jest ucinany do szerokości ekranu.
+            b.setStyle(Notification.BigTextStyle().bigText(events.joinToString("\n") { "${it.name} – ${describe(it)}" }))
         }
         runCatching { nm.notify(NOTIFICATION_ID, b.build()) }
     }

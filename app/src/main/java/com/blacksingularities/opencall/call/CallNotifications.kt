@@ -18,6 +18,7 @@ import com.blacksingularities.opencall.ai.AiScreening
 import com.blacksingularities.opencall.ai.AiStatus
 import com.blacksingularities.opencall.ai.AiVerdict
 import com.blacksingularities.opencall.data.PhoneText
+import com.blacksingularities.opencall.ui.CopyActivity
 import com.blacksingularities.opencall.i18n.tr
 
 /** Powiadomienia rozmów: dzwoni (pełny ekran), trwa (powrót / rozłącz), nieodebrane i zablokowane. */
@@ -60,6 +61,18 @@ object CallNotifications {
     private fun action(context: Context, action: String, req: Int): PendingIntent =
         PendingIntent.getBroadcast(context, req, Intent(context, CallActionReceiver::class.java).setAction(action), flags())
 
+    /** „Kopiuj”: kopiuje numer i otwiera okno z pełną, zaznaczalną treścią powiadomienia [id]. */
+    private fun copyAction(context: Context, id: Int, text: String, numbers: List<String>): Notification.Action {
+        val pi = PendingIntent.getActivity(context, id, CopyActivity.intent(context, id, text, numbers), flags())
+        return Notification.Action.Builder(null, tr("Kopiuj"), pi).build()
+    }
+
+    /** Nazwa i numer w osobnych wierszach; bez nazwy sam numer. */
+    private fun nameAndNumber(name: String?, number: String?): String {
+        val pretty = number?.takeIf { it.isNotBlank() }?.let { PhoneText.pretty(it) }
+        return listOfNotNull(name?.takeIf { it.isNotBlank() }, pretty).distinct().joinToString("\n").ifEmpty { tr("Numer prywatny") }
+    }
+
     /** Odświeża powiadomienie bieżącego połączenia (wywoływane przy każdej zmianie stanu). */
     fun update(context: Context, silent: Boolean = false) {
         val list = CallManager.snapshot()
@@ -68,13 +81,16 @@ object CallNotifications {
             cancel(context)
             return
         }
-        val key = "${c.state}|${c.title}|${list.size}|${c.connectTime}|$silent"
+        val key = "${c.state}|${c.title}|${c.number}|${list.size}|${c.connectTime}|$silent"
         if (key == lastKey) return
         lastKey = key
         channels(context)
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val open = PendingIntent.getActivity(context, 1, CallActivity.intent(context), flags())
         val title = c.title.ifBlank { tr("Numer prywatny") }
+        // Gdy w tytule jest nazwa, numer trafia do treści; gdy jest tam numer – nie powtarzamy go.
+        val extraNumber = c.number.takeIf { it.isNotBlank() && PhoneText.digits(it) != PhoneText.digits(title) }?.let { PhoneText.pretty(it) }
+        fun withNumber(text: String) = listOfNotNull(text, extraNumber).joinToString(" · ")
         val person = Person.Builder().setName(title).setImportant(true).apply {
             if (c.number.isNotBlank()) setUri("tel:${c.number}")
             c.photoUri?.let { runCatching { setIcon(Icon.createWithContentUri(Uri.parse(it))) } }
@@ -86,7 +102,7 @@ object CallNotifications {
             val b = Notification.Builder(context, CH_INCOMING)
                 .setSmallIcon(R.drawable.ic_stat_call)
                 .setContentTitle(title)
-                .setContentText(if (list.size > 1) tr("Połączenie oczekujące") else tr("Połączenie przychodzące"))
+                .setContentText(withNumber(if (list.size > 1) tr("Połączenie oczekujące") else tr("Połączenie przychodzące")))
                 .setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true)
                 .setContentIntent(open)
@@ -110,7 +126,7 @@ object CallNotifications {
             val b = Notification.Builder(context, CH_ONGOING)
                 .setSmallIcon(R.drawable.ic_stat_call)
                 .setContentTitle(title)
-                .setContentText(text)
+                .setContentText(withNumber(text))
                 .setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -124,6 +140,7 @@ object CallNotifications {
             } else {
                 b.addAction(Notification.Action.Builder(null, tr("Rozłącz"), hangup).build())
             }
+            if (c.number.isNotBlank()) b.addAction(copyAction(context, ID_CALL, nameAndNumber(c.title, c.number), listOf(c.number)))
             b.build()
         }
         if (!post(nm, n) && !c.ringing && !plainOngoing) {
@@ -158,8 +175,14 @@ object CallNotifications {
         context.getSystemService(NotificationManager::class.java)?.cancel(ID_CALL)
     }
 
-    /** Nieodebrane: jedno zbiorcze powiadomienie z akcjami „Oddzwoń” i „SMS”. */
-    fun missed(context: Context, count: Int, number: String?, name: String?) {
+    /** Jedno nieodebrane połączenie na liście w powiadomieniu. */
+    class Missed(val number: String, val name: String?, val time: String)
+
+    /**
+     * Nieodebrane: jedno zbiorcze powiadomienie z akcjami „Oddzwoń”, „Wiadomość” i „Kopiuj”.
+     * [recent] – ostatnie nieodebrane z rejestru, pokazywane po rozwinięciu.
+     */
+    fun missed(context: Context, count: Int, number: String?, name: String?, recent: List<Missed> = emptyList()) {
         channels(context)
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val open = PendingIntent.getActivity(
@@ -168,11 +191,19 @@ object CallNotifications {
             flags(),
         )
         val clear = action(context, CallActionReceiver.ACTION_MISSED_SEEN, 11)
-        val who = name ?: number?.takeIf { it.isNotBlank() } ?: tr("Numer prywatny")
+        val who = nameAndNumber(name, number)
+        val full = if (count > 1 && recent.size > 1) {
+            recent.joinToString("\n") { "${it.time}  ${nameAndNumber(it.name, it.number).replace("\n", " · ")}" }
+        } else {
+            who
+        }
+        val numbers = (listOfNotNull(number) + if (count > 1) recent.map { it.number } else emptyList())
+            .filter { it.isNotBlank() }.distinctBy { PhoneText.key(it) }
         val b = Notification.Builder(context, CH_MISSED)
             .setSmallIcon(R.drawable.ic_stat_missed)
             .setContentTitle(if (count > 1) tr("Nieodebrane połączenia: {0}", count) else tr("Nieodebrane połączenie"))
-            .setContentText(if (count > 1) tr("Ostatnie: {0}", who) else who)
+            .setContentText(who.replace("\n", " · ").let { if (count > 1) tr("Ostatnie: {0}", it) else it })
+            .setStyle(Notification.BigTextStyle().bigText(full))
             .setCategory(Notification.CATEGORY_MISSED_CALL)
             .setContentIntent(open)
             .setDeleteIntent(clear)
@@ -192,6 +223,7 @@ object CallNotifications {
             b.addAction(Notification.Action.Builder(null, tr("Oddzwoń"), callBack).build())
             b.addAction(Notification.Action.Builder(null, tr("Wiadomość"), sms).build())
         }
+        if (numbers.isNotEmpty()) b.addAction(copyAction(context, ID_MISSED, full, numbers))
         runCatching { nm.notify(ID_MISSED, b.build()) }
     }
 
@@ -207,14 +239,16 @@ object CallNotifications {
             Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_SHOW_BLOCKED).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             flags(),
         )
-        val n = Notification.Builder(context, CH_BLOCKED)
+        val who = nameAndNumber(null, number)
+        val b = Notification.Builder(context, CH_BLOCKED)
             .setSmallIcon(R.drawable.ic_stat_block)
             .setContentTitle(tr("Zablokowano połączenie"))
-            .setContentText("${number.ifBlank { tr("Numer prywatny") }} · $reason")
+            .setContentText("$who · $reason")
+            .setStyle(Notification.BigTextStyle().bigText("$who\n$reason"))
             .setContentIntent(open)
             .setAutoCancel(true)
-            .build()
-        runCatching { nm.notify(ID_BLOCKED, n) }
+        if (number.isNotBlank()) b.addAction(copyAction(context, ID_BLOCKED, "$who\n$reason", listOf(number)))
+        runCatching { nm.notify(ID_BLOCKED, b.build()) }
     }
 
     /** Identyfikator stały dla wpisu: wynik zastępuje powiadomienie „asystent odbiera”. */
@@ -265,12 +299,14 @@ object CallNotifications {
             r.status == AiStatus.MISSED -> tr("Połączenie nie dotarło do agenta. Sprawdź przekierowanie u operatora i oddzwoń.")
             else -> r.summary ?: tr("Brak streszczenia – szczegóły w historii asystenta")
         }
+        val full = nameAndNumber(r.caller, r.number) + "\n" + text
         val quiet = r.verdict == AiVerdict.SPAM || r.transferred
         val b = Notification.Builder(context, if (quiet) CH_BLOCKED else CH_AI)
             .setSmallIcon(if (r.status == AiStatus.MISSED) R.drawable.ic_stat_missed else R.drawable.ic_stat_call)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            // Tytuł mieści jeden wiersz – pełna nazwa i numer są też w rozwiniętej treści.
+            .setStyle(Notification.BigTextStyle().bigText(full))
             .setContentIntent(aiOpen(context))
             .setAutoCancel(true)
             .setShowWhen(true)
@@ -291,6 +327,7 @@ object CallNotifications {
             b.addAction(Notification.Action.Builder(null, tr("Oddzwoń"), callBack).build())
             b.addAction(Notification.Action.Builder(null, tr("Zablokuj"), block).build())
         }
+        b.addAction(copyAction(context, id, full, listOf(r.number).filter { it.isNotBlank() }))
         runCatching { nm.notify(id, b.build()) }
     }
 }
