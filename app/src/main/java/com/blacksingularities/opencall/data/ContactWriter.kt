@@ -61,15 +61,40 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
         cr.insert(Groups.CONTENT_URI, values)?.let { ContentUris.parseId(it) }
     }.getOrNull()
 
-    /** Formularz edycji z istniejącego kontaktu (pierwszy surowy kontakt z zapisywalnego konta). */
+    /**
+     * Formularz edycji: wpis z konta, które przyjmuje zmiany. Karta SIM (tylko nazwa i numer) – gdy innego
+     * wpisu nie ma; komunikatory (tylko do odczytu) na końcu.
+     */
     fun draft(id: Long): ContactDraft? {
         val d = details(id) ?: return null
-        val rawId = d.rawContactIds.firstOrNull() ?: return null
-        // Kontakt z karty SIM: edycja tylko nazwy i numeru, zapis na kartę.
         val cards = sim.cards()
-        d.rawContactIds.firstNotNullOfOrNull { r ->
-            val (type, name) = accountOf(r) ?: return@firstNotNullOfOrNull null
-            if (!sim.isSimAccount(type, name, cards)) return@firstNotNullOfOrNull null
+        val raws = d.rawContactIds.map { it to (accountOf(it) ?: (null to null)) }
+        fun onSim(account: Pair<String?, String?>) = account.first?.let { t -> account.second?.let { n -> sim.isSimAccount(t, n, cards) } } == true
+        val phoneRaws = raws.filter { !onSim(it.second) }
+        val editable = phoneRaws.firstOrNull { !readOnlyAccount(it.second.first) }
+        if (editable == null) simDraft(id, raws.filter { onSim(it.second) }, cards)?.let { return it }
+        val (rawId, owner) = editable ?: phoneRaws.firstOrNull() ?: return null
+        val account = AccountRef(owner.first, owner.second)
+        val draft = readRaw(
+            rawId,
+            ContactDraft(
+                id = id,
+                rawContactId = rawId,
+                account = account,
+                originalAccount = account,
+                starred = d.starred,
+                ringtone = d.customRingtone,
+                sendToVoicemail = d.sendToVoicemail,
+                linkedCount = raws.size - 1,
+            ),
+        )
+        return draft.copy(original = draft)
+    }
+
+    /** Kontakt z karty SIM: edycja tylko nazwy i numeru, zapis na kartę. */
+    private fun simDraft(id: Long, raws: List<Pair<Long, Pair<String?, String?>>>, cards: List<SimRepo.Card>): ContactDraft? =
+        raws.firstNotNullOfOrNull { (r, owner) ->
+            val (type, name) = owner
             val card = cards.firstOrNull { it.accountType == type && it.accountName == name } ?: cards.singleOrNull()
                 ?: return@firstNotNullOfOrNull null
             val (simName, simNumber) = simKeyOf(r)
@@ -81,18 +106,23 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                 account = AccountRef(type, name, simSubId = card.subscriptionId, simSlot = card.slot),
                 simOriginal = simName to simNumber,
             )
-        }?.let { return it }
-        val account = accountOf(rawId)?.let { (t, n) -> AccountRef(t, n) } ?: AccountRef(null, null)
-        var draft = ContactDraft(
-            id = id,
-            rawContactId = rawId,
-            account = account,
-            originalAccount = account,
-            starred = d.starred,
-            ringtone = d.customRingtone,
-            sendToVoicemail = d.sendToVoicemail,
-        )
-        cr.query(Data.CONTENT_URI, dataProjection, "${Data.RAW_CONTACT_ID}=?", arrayOf(rawId.toString()), null)?.use { c ->
+        }
+
+    /** Dane ze wszystkich połączonych wpisów, z każdą notatką – do udostępniania i kopii, nie do zapisu. */
+    fun fullDraft(id: Long): ContactDraft? {
+        val d = details(id) ?: return null
+        return mergeDrafts(d.rawContactIds.map { readRaw(it, ContactDraft(id = id), allNotes = true) })
+    }
+
+    /** Wypełnia [base] danymi surowego kontaktu. Z wierszy jednokrotnych formularz pokazuje pierwszy, resztę pamięta w keepRows. */
+    private fun readRaw(rawId: Long, base: ContactDraft, allNotes: Boolean = false): ContactDraft {
+        var draft = base
+        val account = base.account
+        cr.query(Data.CONTENT_URI, dataProjection + Data._ID, "${Data.RAW_CONTACT_ID}=?", arrayOf(rawId.toString()), Data._ID)?.use { c ->
+            val seen = HashSet<String>()
+            val keep = LinkedHashSet<Long>()
+            /** Pierwszy wiersz danego rodzaju trafia do formularza, kolejne zostają w bazie bez zmian. */
+            fun first(kind: String): Boolean = seen.add(kind).also { if (!it) keep.add(c.getLong(dataProjection.size)) }
             val phones = ArrayList<DraftField>()
             val emails = ArrayList<DraftField>()
             val addresses = ArrayList<PostalField>()
@@ -108,7 +138,7 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                 val label = c.getString(3)
                 val primary = c.getInt(12) != 0 || c.getInt(13) != 0
                 when (c.getString(0)) {
-                    StructuredName.CONTENT_ITEM_TYPE -> draft = draft.copy(
+                    StructuredName.CONTENT_ITEM_TYPE -> if (first("name")) draft = draft.copy(
                         given = c.str(2),
                         family = c.str(3),
                         prefix = c.str(4),
@@ -122,15 +152,23 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                     Email.CONTENT_ITEM_TYPE -> emails.add(DraftField(v, type, label, primary))
                     StructuredPostal.CONTENT_ITEM_TYPE -> c.postal().takeIf { !it.isBlank }?.let { addresses.add(it) }
                     Website.CONTENT_ITEM_TYPE -> sites.add(DraftField(v, type, label))
-                    Organization.CONTENT_ITEM_TYPE -> draft = draft.copy(
+                    Organization.CONTENT_ITEM_TYPE -> if (first("work")) draft = draft.copy(
                         organization = v,
                         title = c.str(4),
                         department = c.str(5),
                         jobDescription = c.str(6),
                     )
-                    Nickname.CONTENT_ITEM_TYPE -> draft = draft.copy(nickname = v)
-                    Note.CONTENT_ITEM_TYPE -> draft = draft.copy(note = v)
-                    Event.CONTENT_ITEM_TYPE -> if (type == Event.TYPE_BIRTHDAY) draft = draft.copy(birthday = v) else events.add(DraftField(v, type, label))
+                    Nickname.CONTENT_ITEM_TYPE -> if (first("nickname")) draft = draft.copy(nickname = v)
+                    Note.CONTENT_ITEM_TYPE -> if (first("note")) {
+                        draft = draft.copy(note = v)
+                    } else if (allNotes && v.isNotBlank()) {
+                        draft = draft.copy(note = draft.note + "\n" + v)
+                    }
+                    Event.CONTENT_ITEM_TYPE -> if (type != Event.TYPE_BIRTHDAY) {
+                        events.add(DraftField(v, type, label))
+                    } else if (first("birthday")) {
+                        draft = draft.copy(birthday = v)
+                    }
                     Relation.CONTENT_ITEM_TYPE -> relations.add(DraftField(v, type, label))
                     Im.CONTENT_ITEM_TYPE -> ims.add(DraftField(v, c.getString(5)?.toIntOrNull() ?: ContactKinds.IM_CUSTOM, c.getString(6)))
                     SipAddress.CONTENT_ITEM_TYPE -> sips.add(DraftField(v, type, label))
@@ -151,26 +189,37 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                 sip = sips,
                 groups = shownGroups,
                 originalGroups = shownGroups,
+                keepRows = keep,
             )
         }
         return draft
     }
 
     /**
-     * Typy danych, które formularz odczytuje w całości i zapisuje od nowa. Wszystko inne w surowym
-     * kontakcie (np. wpisy komunikatorów dodane przez ich aplikacje, własne typy innych programów)
-     * zostaje nietknięte. Grupy są zmieniane różnicowo, a zdjęcie tylko po zmianie.
+     * Typy danych zapisywane przez formularz. Przy edycji podmieniane są tylko te, które użytkownik
+     * zmienił ([ContactDraft.changedParts]). Wszystko inne w surowym kontakcie (np. wpisy komunikatorów,
+     * własne typy innych programów) zostaje nietknięte. Grupy są zmieniane różnicowo, a zdjęcie tylko po zmianie.
      */
-    private val managedTypes = listOf(
-        StructuredName.CONTENT_ITEM_TYPE, Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE, StructuredPostal.CONTENT_ITEM_TYPE,
-        Website.CONTENT_ITEM_TYPE, Organization.CONTENT_ITEM_TYPE, Nickname.CONTENT_ITEM_TYPE, Note.CONTENT_ITEM_TYPE,
-        Event.CONTENT_ITEM_TYPE, Relation.CONTENT_ITEM_TYPE, Im.CONTENT_ITEM_TYPE, SipAddress.CONTENT_ITEM_TYPE,
-    )
+    private fun mimeOf(p: ContactPart): String = when (p) {
+        ContactPart.NAME -> StructuredName.CONTENT_ITEM_TYPE
+        ContactPart.PHONE -> Phone.CONTENT_ITEM_TYPE
+        ContactPart.EMAIL -> Email.CONTENT_ITEM_TYPE
+        ContactPart.ADDRESS -> StructuredPostal.CONTENT_ITEM_TYPE
+        ContactPart.WEBSITE -> Website.CONTENT_ITEM_TYPE
+        ContactPart.WORK -> Organization.CONTENT_ITEM_TYPE
+        ContactPart.NICKNAME -> Nickname.CONTENT_ITEM_TYPE
+        ContactPart.NOTE -> Note.CONTENT_ITEM_TYPE
+        ContactPart.EVENT -> Event.CONTENT_ITEM_TYPE
+        ContactPart.RELATION -> Relation.CONTENT_ITEM_TYPE
+        ContactPart.IM -> Im.CONTENT_ITEM_TYPE
+        ContactPart.SIP -> SipAddress.CONTENT_ITEM_TYPE
+    }
 
-    /** Zapis kontaktu: nowy surowy kontakt, podmiana pól zarządzanych przez formularz albo przeniesienie do innego konta. Zwraca id kontaktu. */
+    /** Zapis kontaktu: nowy surowy kontakt, podmiana pól zarządzanych przez formularz albo przeniesienie do innego konta. Nieudany zapis rzuca wyjątek. Zwraca id kontaktu (null, gdy zapisano, ale system jeszcze go nie nadał). */
     fun save(d: ContactDraft): Long? {
         if (d.moving) return move(d)
-        val (_, contactId) = write(d)
+        val (rawId, contactId) = write(d)
+        checkNotNull(rawId) { "Nie zapisano kontaktu" }
         if (contactId != null) applyOptions(contactId, d)
         repo.clearCache()
         return contactId
@@ -197,17 +246,26 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
      * zostają połączone z nowym.
      */
     private fun move(d: ContactDraft): Long? {
-        val oldRaw = d.rawContactId ?: return null
+        val oldRaw = checkNotNull(d.rawContactId)
         val others = d.id?.let { id -> rawContacts(id).map { it.id }.filter { it != oldRaw } }.orEmpty()
         val photo = if (d.photoChanged) d.photo else photoBytes(oldRaw)
+        val extra = hiddenRows(d.keepRows)
         val (newRaw, contactId) = write(
             d.copy(
-                id = null, rawContactId = null, originalAccount = d.account,
+                original = null, id = null, rawContactId = null, originalAccount = d.account,
                 originalGroups = emptySet(), photo = photo, photoChanged = photo != null,
             ),
         )
-        if (newRaw == null) return null
-        cr.delete(ContentUris.withAppendedId(RawContacts.CONTENT_URI, oldRaw), null, null)
+        checkNotNull(newRaw) { "Nie zapisano kontaktu w nowym koncie" }
+        try {
+            // Wiersze niewidoczne w formularzu (np. druga notatka) też przechodzą do nowego konta.
+            extra.forEach { row -> checkNotNull(cr.insert(Data.CONTENT_URI, row.apply { put(Data.RAW_CONTACT_ID, newRaw) })) }
+            check(cr.delete(ContentUris.withAppendedId(RawContacts.CONTENT_URI, oldRaw), null, null) > 0) { "Nie usunięto starego wpisu" }
+        } catch (e: Exception) {
+            // Nieudane przeniesienie nie zostawia dwóch kopii.
+            runCatching { cr.delete(ContentUris.withAppendedId(RawContacts.CONTENT_URI, newRaw), null, null) }
+            throw e
+        }
         if (others.isNotEmpty()) {
             val ops = ArrayList<ContentProviderOperation>()
             others.forEach { other ->
@@ -228,6 +286,17 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
         return id
     }
 
+    /** Treść wierszy tabeli Data (typ i kolumny DATA1–DATA14) do przepisania w innym surowym kontakcie. */
+    private fun hiddenRows(ids: Set<Long>): List<ContentValues> {
+        if (ids.isEmpty()) return emptyList()
+        val columns = arrayOf(Data.MIMETYPE) + (1..14).map { "data$it" }
+        return cr.query(Data.CONTENT_URI, columns, "${Data._ID} IN (${ids.joinToString(",")})", null, null)?.use { c ->
+            buildList {
+                while (c.moveToNext()) add(ContentValues().apply { columns.forEachIndexed { i, name -> c.getString(i)?.let { put(name, it) } } })
+            }
+        }.orEmpty()
+    }
+
     private fun contactOfRaw(rawId: Long): Long? =
         cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.CONTACT_ID), "${RawContacts._ID}=?", arrayOf(rawId.toString()), null)
             ?.use { c -> if (c.moveToFirst()) c.getLong(0).takeIf { it > 0 } else null }
@@ -244,6 +313,7 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
     private fun write(d: ContactDraft): Pair<Long?, Long?> {
         val ops = ArrayList<ContentProviderOperation>()
         val rawId = d.rawContactId
+        val parts = if (rawId == null) ContactPart.entries.toSet() else d.changedParts()
         fun dataInsert(): ContentProviderOperation.Builder = if (rawId == null) {
             ContentProviderOperation.newInsert(Data.CONTENT_URI).withValueBackReference(Data.RAW_CONTACT_ID, 0)
         } else {
@@ -261,14 +331,17 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                     .build(),
             )
         } else {
-            val managed = managedTypes + (if (d.photoChanged) listOf(Photo.CONTENT_ITEM_TYPE) else emptyList())
-            ops.add(
-                ContentProviderOperation.newDelete(Data.CONTENT_URI)
-                    .withSelection(
-                        "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE} IN (${managed.joinToString(",") { "?" }})",
-                        arrayOf(rawId.toString()) + managed,
-                    ).build(),
-            )
+            val replaced = parts.map(::mimeOf) + (if (d.photoChanged) listOf(Photo.CONTENT_ITEM_TYPE) else emptyList())
+            if (replaced.isNotEmpty()) {
+                val keep = if (d.keepRows.isEmpty()) "" else " AND ${Data._ID} NOT IN (${d.keepRows.joinToString(",")})"
+                ops.add(
+                    ContentProviderOperation.newDelete(Data.CONTENT_URI)
+                        .withSelection(
+                            "${Data.RAW_CONTACT_ID}=? AND ${Data.MIMETYPE} IN (${replaced.joinToString(",") { "?" }})$keep",
+                            arrayOf(rawId.toString()) + replaced,
+                        ).build(),
+                )
+            }
             val removedGroups = d.originalGroups - d.groups
             if (removedGroups.isNotEmpty()) {
                 ops.add(
@@ -280,7 +353,7 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                 )
             }
         }
-        ops.add(
+        if (ContactPart.NAME in parts) ops.add(
             dataInsert()
                 .withValue(Data.MIMETYPE, StructuredName.CONTENT_ITEM_TYPE)
                 .withValue(StructuredName.GIVEN_NAME, d.given.orNull())
@@ -293,19 +366,19 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                 .withValue(StructuredName.PHONETIC_FAMILY_NAME, d.phoneticFamily.orNull())
                 .build(),
         )
-        d.phones.filter { it.value.isNotBlank() }.forEach {
+        if (ContactPart.PHONE in parts) d.phones.filter { it.value.isNotBlank() }.forEach {
             ops.add(
                 dataInsert().withValue(Data.MIMETYPE, Phone.CONTENT_ITEM_TYPE).withValue(Phone.NUMBER, it.value.trim())
                     .withValue(Phone.TYPE, it.type).withValue(Phone.LABEL, labelOf(it)).primary(it.primary).build(),
             )
         }
-        d.emails.filter { it.value.isNotBlank() }.forEach {
+        if (ContactPart.EMAIL in parts) d.emails.filter { it.value.isNotBlank() }.forEach {
             ops.add(
                 dataInsert().withValue(Data.MIMETYPE, Email.CONTENT_ITEM_TYPE).withValue(Email.ADDRESS, it.value.trim())
                     .withValue(Email.TYPE, it.type).withValue(Email.LABEL, labelOf(it)).primary(it.primary).build(),
             )
         }
-        d.addresses.filter { !it.isBlank }.forEach {
+        if (ContactPart.ADDRESS in parts) d.addresses.filter { !it.isBlank }.forEach {
             ops.add(
                 dataInsert().withValue(Data.MIMETYPE, StructuredPostal.CONTENT_ITEM_TYPE)
                     .withValue(StructuredPostal.FORMATTED_ADDRESS, it.formatted)
@@ -319,10 +392,10 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                     .build(),
             )
         }
-        d.websites.filter { it.value.isNotBlank() }.forEach {
+        if (ContactPart.WEBSITE in parts) d.websites.filter { it.value.isNotBlank() }.forEach {
             ops.add(dataInsert().withValue(Data.MIMETYPE, Website.CONTENT_ITEM_TYPE).withValue(Website.URL, it.value.trim()).withValue(Website.TYPE, it.type).withValue(Website.LABEL, labelOf(it)).build())
         }
-        if (listOf(d.organization, d.title, d.department, d.jobDescription).any { it.isNotBlank() }) {
+        if (ContactPart.WORK in parts && listOf(d.organization, d.title, d.department, d.jobDescription).any { it.isNotBlank() }) {
             ops.add(
                 dataInsert().withValue(Data.MIMETYPE, Organization.CONTENT_ITEM_TYPE)
                     .withValue(Organization.COMPANY, d.organization.orNull())
@@ -332,18 +405,18 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                     .build(),
             )
         }
-        if (d.nickname.isNotBlank()) ops.add(dataInsert().withValue(Data.MIMETYPE, Nickname.CONTENT_ITEM_TYPE).withValue(Nickname.NAME, d.nickname.trim()).build())
-        if (d.note.isNotBlank()) ops.add(dataInsert().withValue(Data.MIMETYPE, Note.CONTENT_ITEM_TYPE).withValue(Note.NOTE, d.note.trim()).build())
-        if (d.birthday.isNotBlank()) {
+        if (ContactPart.NICKNAME in parts && d.nickname.isNotBlank()) ops.add(dataInsert().withValue(Data.MIMETYPE, Nickname.CONTENT_ITEM_TYPE).withValue(Nickname.NAME, d.nickname.trim()).build())
+        if (ContactPart.NOTE in parts && d.note.isNotBlank()) ops.add(dataInsert().withValue(Data.MIMETYPE, Note.CONTENT_ITEM_TYPE).withValue(Note.NOTE, d.note.trim()).build())
+        if (ContactPart.EVENT in parts && d.birthday.isNotBlank()) {
             ops.add(dataInsert().withValue(Data.MIMETYPE, Event.CONTENT_ITEM_TYPE).withValue(Event.START_DATE, d.birthday.trim()).withValue(Event.TYPE, Event.TYPE_BIRTHDAY).build())
         }
-        d.events.filter { it.value.isNotBlank() }.forEach {
+        if (ContactPart.EVENT in parts) d.events.filter { it.value.isNotBlank() }.forEach {
             ops.add(dataInsert().withValue(Data.MIMETYPE, Event.CONTENT_ITEM_TYPE).withValue(Event.START_DATE, it.value.trim()).withValue(Event.TYPE, it.type).withValue(Event.LABEL, labelOf(it)).build())
         }
-        d.relations.filter { it.value.isNotBlank() }.forEach {
+        if (ContactPart.RELATION in parts) d.relations.filter { it.value.isNotBlank() }.forEach {
             ops.add(dataInsert().withValue(Data.MIMETYPE, Relation.CONTENT_ITEM_TYPE).withValue(Relation.NAME, it.value.trim()).withValue(Relation.TYPE, it.type).withValue(Relation.LABEL, labelOf(it)).build())
         }
-        d.ims.filter { it.value.isNotBlank() }.forEach {
+        if (ContactPart.IM in parts) d.ims.filter { it.value.isNotBlank() }.forEach {
             ops.add(
                 dataInsert().withValue(Data.MIMETYPE, Im.CONTENT_ITEM_TYPE).withValue(Im.DATA, it.value.trim())
                     .withValue(Im.TYPE, Im.TYPE_OTHER)
@@ -352,7 +425,7 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                     .build(),
             )
         }
-        d.sip.filter { it.value.isNotBlank() }.forEach {
+        if (ContactPart.SIP in parts) d.sip.filter { it.value.isNotBlank() }.forEach {
             ops.add(dataInsert().withValue(Data.MIMETYPE, SipAddress.CONTENT_ITEM_TYPE).withValue(SipAddress.SIP_ADDRESS, it.value.trim().removePrefix("sip:")).withValue(SipAddress.TYPE, it.type).withValue(SipAddress.LABEL, labelOf(it)).build())
         }
         (d.groups - d.originalGroups).forEach {
@@ -361,6 +434,7 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
         if (d.photoChanged && d.photo != null) {
             ops.add(dataInsert().withValue(Data.MIMETYPE, Photo.CONTENT_ITEM_TYPE).withValue(Photo.PHOTO, d.photo).withValue(Data.IS_SUPER_PRIMARY, 1).build())
         }
+        if (ops.isEmpty()) return rawId to d.id
         val res = cr.applyBatch(ContactsContract.AUTHORITY, ops)
         if (rawId != null) return rawId to d.id
         val newRaw = res.firstOrNull()?.uri?.let { ContentUris.parseId(it) } ?: return null to null

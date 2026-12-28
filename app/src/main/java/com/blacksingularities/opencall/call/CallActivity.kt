@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.PowerManager
-import android.telecom.CallAudioState
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,12 +15,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import com.blacksingularities.opencall.data.SettingsStore
 import com.blacksingularities.opencall.i18n.I18n
 import com.blacksingularities.opencall.ui.InCallScreen
 import com.blacksingularities.opencall.ui.theme.GlassScope
 import com.blacksingularities.opencall.ui.theme.OpenDialTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * Ekran rozmowy: osobne okno nad ekranem blokady (dzwoni / trwa rozmowa), z czujnikiem
@@ -53,6 +58,7 @@ class CallActivity : ComponentActivity() {
         handle(intent)
         // Ekran rozmowy jest zawsze ciemny, także przy jasnym motywie aplikacji.
         com.blacksingularities.opencall.ui.theme.ThemeState.dark = true
+        watchCalls(settings.proximity)
         setContent {
             OpenDialTheme {
                 GlassScope(haptics = settings.haptics) {
@@ -60,20 +66,7 @@ class CallActivity : ComponentActivity() {
                     val audio by CallManager.audio.collectAsState()
                     val calls = remember(tick) { CallManager.snapshot() }
                     var closing by remember { mutableStateOf(false) }
-                    LaunchedEffect(calls.isEmpty()) {
-                        if (calls.isEmpty()) {
-                            // Chwila na „Połączenie zakończone” z czasem rozmowy, potem zamknięcie.
-                            closing = true
-                            delay(1400)
-                            if (CallManager.snapshot().isEmpty()) finishAndRemoveTask()
-                        } else {
-                            closing = false
-                        }
-                    }
-                    val primary = CallManager.primary(calls)
-                    LaunchedEffect(primary?.state, audio?.route) {
-                        updateProximity(settings.proximity && primary != null && !primary.ringing && audio?.route == CallAudioState.ROUTE_EARPIECE)
-                    }
+                    LaunchedEffect(calls.isEmpty()) { closing = calls.isEmpty() }
                     InCallScreen(
                         calls = calls,
                         audio = audio,
@@ -91,6 +84,26 @@ class CallActivity : ComponentActivity() {
                         onMinimize = { moveTaskToBack(true) },
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Czujnik zbliżeniowy i zamknięcie okna po rozmowie. Celowo poza Compose: zminimalizowane okno
+     * nie jest przerysowywane, więc efekt w interfejsie nie zwolniłby czujnika po rozmowie zakończonej w tle.
+     */
+    private fun watchCalls(proximityEnabled: Boolean) {
+        lifecycleScope.launch {
+            combine(CallManager.tick, CallManager.audio) { _, audio ->
+                proximityWanted(proximityEnabled, CallManager.primary()?.state, audio?.route)
+            }.distinctUntilChanged().collect { updateProximity(it) }
+        }
+        lifecycleScope.launch {
+            CallManager.tick.map { CallManager.snapshot().isEmpty() }.distinctUntilChanged().collectLatest { empty ->
+                if (!empty) return@collectLatest
+                // Chwila na „Połączenie zakończone” z czasem rozmowy, potem zamknięcie.
+                delay(1400)
+                if (CallManager.snapshot().isEmpty()) finishAndRemoveTask()
             }
         }
     }

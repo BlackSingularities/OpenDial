@@ -290,6 +290,14 @@ fun EditContactScreen(vm: AppViewModel, initial: ContactDraft) {
                     Icon(Icons.Rounded.ExpandMore, null, tint = Palette.TextDim)
                 }
             }
+            if (d.linkedCount > 0) {
+                Text(
+                    tr("Edytujesz wpis z konta „{0}”. Pozostałe połączone wpisy ({1}) zostają bez zmian.", accountLabel(d.originalAccount), d.linkedCount),
+                    fontSize = 12.sp,
+                    color = Palette.TextDim,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
             if (d.moving) {
                 Text(
                     tr("Kontakt zostanie przeniesiony z „{0}” do „{1}”. Pola, których OpenDial nie obsługuje, nie przejdą do nowego konta.", accountLabel(d.originalAccount), accountLabel(d.account)),

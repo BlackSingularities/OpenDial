@@ -118,6 +118,7 @@ object CallNotifications {
         } else {
             val hangup = action(context, CallActionReceiver.ACTION_HANGUP, 4)
             val text = when {
+                c.selectingAccount -> tr("Wybierz kartę SIM")
                 c.dialing -> tr("Łączenie…")
                 c.held -> tr("Zawieszone")
                 list.size > 1 -> tr("{0} połączenia", list.size)

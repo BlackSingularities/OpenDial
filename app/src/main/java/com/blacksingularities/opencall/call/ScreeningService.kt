@@ -57,8 +57,8 @@ class ScreeningService : CallScreeningService() {
             else -> null
         }
         val canCheckContacts = Dialer.has(this, Manifest.permission.READ_CONTACTS)
-        val unknown = !hidden && (s.blockUnknown || s.silenceUnknown || (s.ai.ready && canCheckContacts)) &&
-            runCatching { ContactsRepo(this).lookup(number) == null }.getOrDefault(false)
+        val unknown = !hidden && canCheckContacts && (s.blockUnknown || s.silenceUnknown || s.ai.ready) &&
+            isUnknown(runCatching { ContactsRepo(this).isKnown(number) }.getOrNull())
         val toAgent = reason == null && canCheckContacts && unknownForAgent(s.ai, number, hidden, unknown)
 
         val response = CallResponse.Builder()
@@ -78,6 +78,14 @@ class ScreeningService : CallScreeningService() {
             unknown && s.silenceUnknown -> response.setSilenceCall(true)
         }
         respondToCall(details, response.build())
+    }
+
+    companion object {
+        /**
+         * „Spoza kontaktów” tylko wtedy, gdy na pewno sprawdziliśmy. Brak dostępu do kontaktów albo błąd
+         * odczytu ([known] = null) przepuszcza połączenie – lepiej odebrać obcego niż odrzucić bliskich.
+         */
+        fun isUnknown(known: Boolean?): Boolean = known == false
     }
 
     private fun unknownForAgent(ai: AiScreening, number: String, hidden: Boolean, unknown: Boolean): Boolean {

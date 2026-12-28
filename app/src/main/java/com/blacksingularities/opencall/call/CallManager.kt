@@ -60,6 +60,8 @@ data class CallView(
     val active: Boolean get() = state == Call.STATE_ACTIVE
     val held: Boolean get() = state == Call.STATE_HOLDING
     val dialing: Boolean get() = state == Call.STATE_DIALING || state == Call.STATE_CONNECTING || state == Call.STATE_PULLING_CALL
+    /** Telecom czeka na wybór karty SIM – bez odpowiedzi połączenie nie ruszy. */
+    val selectingAccount: Boolean get() = state == Call.STATE_SELECT_PHONE_ACCOUNT
     val ended: Boolean get() = state == Call.STATE_DISCONNECTED || state == Call.STATE_DISCONNECTING
 }
 
@@ -215,7 +217,7 @@ object CallManager {
         call.registerCallback(callback)
         call.rttCall?.let { startRttReader(call, it) }
         resolveCaller(context, numberOf(call))
-        if (call.details.state == Call.STATE_ACTIVE) wasActive.add(call)
+        if (call.stateCompat == Call.STATE_ACTIVE) wasActive.add(call)
         if (calls.size == 1) dtmfHistory = ""
         changed()
     }
@@ -267,10 +269,10 @@ object CallManager {
         val d = call.details
         val number = numberOf(call)
         val who = callers[number]
-        val state = call.details.state
+        val state = call.stateCompat
         val hidden = number.isBlank() || (Build.VERSION.SDK_INT >= 30 && d.handlePresentation != android.telecom.TelecomManager.PRESENTATION_ALLOWED)
         // Nazwa z sieci (CNAP) albo z konferencji, gdy numer nie jest w kontaktach.
-        val netName = d.callerDisplayName?.takeIf { it.isNotBlank() } ?: d.contactDisplayName?.takeIf { it.isNotBlank() }
+        val netName = d.callerDisplayName?.takeIf { it.isNotBlank() } ?: (if (Build.VERSION.SDK_INT >= 30) d.contactDisplayName else null)?.takeIf { it.isNotBlank() }
         val account = sims.takeIf { it.size > 1 }?.firstOrNull { it.id == d.accountHandle?.id }?.label
         val viaAgent = isAgent(number)
         return CallView(
@@ -317,13 +319,18 @@ object CallManager {
     }
 
     /** Połączenia najwyższego poziomu (uczestnicy konferencji są w niej ukryci). */
-    fun snapshot(): List<CallView> = calls.filter { it.parent == null && it.details.state != Call.STATE_DISCONNECTED }.map { view(it) }
+    fun snapshot(): List<CallView> = calls.filter { it.parent == null && it.stateCompat != Call.STATE_DISCONNECTED }.map { view(it) }
 
     fun conferenceMembers(conf: Call): List<CallView> = conf.children.map { view(it) }
 
-    /** Połączenie na pierwszym planie: dzwoniące, potem wybierane/aktywne, na końcu zawieszone. */
-    fun primary(list: List<CallView> = snapshot()): CallView? =
-        list.firstOrNull { it.ringing } ?: list.firstOrNull { it.dialing } ?: list.firstOrNull { it.active } ?: list.firstOrNull { it.held }
+    /** Połączenie na pierwszym planie: dzwoniące, czekające na kartę SIM, wybierane/aktywne, na końcu zawieszone. */
+    fun primary(list: List<CallView> = snapshot()): CallView? = list.getOrNull(CallPriority.primaryIndex(list.map { it.state }))
+
+    /** Karty do wyboru dla połączenia czekającego na kartę SIM. */
+    fun accountChoices(call: Call): List<Dialer.AccountChoice> = appContext?.let { Dialer.accountChoices(it, call) }.orEmpty()
+
+    /** Odpowiedź na pytanie Telecomu o kartę SIM; [setDefault] = false, bo domyślną ustawia się w ustawieniach. */
+    fun selectAccount(call: Call, choice: Dialer.AccountChoice) = call.phoneAccountSelected(choice.handle, false)
 
     fun hasCalls(): Boolean = snapshot().isNotEmpty()
 
@@ -342,7 +349,7 @@ object CallManager {
     }
 
     fun hangup(call: Call) {
-        if (call.details.state == Call.STATE_RINGING) call.reject(false, null) else call.disconnect()
+        if (call.stateCompat == Call.STATE_RINGING) call.reject(false, null) else call.disconnect()
     }
 
     /** Odbiera nowe połączenie, kończąc bieżące („Zakończ i odbierz”). */
@@ -353,12 +360,12 @@ object CallManager {
 
     /** Odbiera nowe połączenie, zawieszając bieżące („Zawieś i odbierz”). */
     fun holdAndAnswer(ringing: Call) {
-        calls.filter { it != ringing && it.parent == null && it.details.state == Call.STATE_ACTIVE }.forEach { it.hold() }
+        calls.filter { it != ringing && it.parent == null && it.stateCompat == Call.STATE_ACTIVE }.forEach { it.hold() }
         answer(ringing)
     }
 
     fun toggleHold(call: Call) {
-        if (call.details.state == Call.STATE_HOLDING) call.unhold() else call.hold()
+        if (call.stateCompat == Call.STATE_HOLDING) call.unhold() else call.hold()
     }
 
     fun swap() {

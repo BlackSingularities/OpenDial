@@ -43,6 +43,7 @@ import com.blacksingularities.opencall.data.SettingsStore
 import com.blacksingularities.opencall.data.SimAccount
 import com.blacksingularities.opencall.data.StartTab
 import com.blacksingularities.opencall.data.VCard
+import com.blacksingularities.opencall.data.usableSim
 import com.blacksingularities.opencall.i18n.I18n
 import com.blacksingularities.opencall.i18n.tr
 import com.blacksingularities.opencall.update.UpdateManager
@@ -133,7 +134,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var pendingCall by mutableStateOf<PendingCall?>(null)
 
-    /** Trwa zapis na kartę SIM (z odczytem kontrolnym) – przycisk „Zapisz” jest wtedy wyłączony. */
+    /** Trwa zapis kontaktu (na kartę SIM – z odczytem kontrolnym) – przycisk „Zapisz” jest wtedy wyłączony. */
     var simSaving by mutableStateOf(false)
         private set
 
@@ -171,14 +172,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Numer (klucz [PhoneText.key]) → kontakt; zamiast przeszukiwania całej listy przy każdym wierszu. */
     private var contactIndex: Map<String, Contact> = emptyMap()
 
+    private var contactsObserved = false
+    private var logObserved = false
+
     init {
         I18n.apply(settings.language)
         runCatching { com.blacksingularities.opencall.reminders.EventReminders.schedule(ctx, settings) }
-        runCatching {
-            ctx.contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, contactsObserver)
-            ctx.contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, logObserver)
-        }
+        observeData()
     }
+
+    /**
+     * Nasłuch zmian w kontaktach i historii. System przyjmuje go dopiero po nadaniu uprawnienia, więc każdy
+     * obserwator jest rejestrowany osobno i ponawiany przy [refreshPermissions].
+     */
+    private fun observeData() {
+        if (!contactsObserved) contactsObserved = observe(ContactsContract.Contacts.CONTENT_URI, Manifest.permission.READ_CONTACTS, contactsObserver)
+        if (!logObserved) logObserved = observe(CallLog.Calls.CONTENT_URI, Manifest.permission.READ_CALL_LOG, logObserver)
+    }
+
+    private fun observe(uri: Uri, permission: String, observer: ContentObserver): Boolean =
+        Dialer.has(ctx, permission) && runCatching { ctx.contentResolver.registerContentObserver(uri, true, observer) }.isSuccess
 
     override fun onCleared() {
         VoicemailPlayer.stop()
@@ -364,6 +377,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         hasContacts = Dialer.has(ctx, Manifest.permission.READ_CONTACTS)
         hasCallLog = Dialer.has(ctx, Manifest.permission.READ_CALL_LOG)
         hasPhone = Dialer.has(ctx, Manifest.permission.CALL_PHONE)
+        observeData()
     }
 
     val missingPermissions: Array<String>
@@ -478,15 +492,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Karta zapamiętana dla kontaktu („Dzwoń zawsze z…”) wygrywa z kartą domyślną.
         val sim = simId ?: contactSimFor(n)
-        val needsSim = sim == null && sims.size > 1 && settings.defaultSim == null
+        val needsSim = sim == null && sims.size > 1 && defaultSim == null
         val needsConfirm = settings.confirmCall && pendingCall == null
         if (needsSim || needsConfirm) {
             pendingCall = PendingCall(n, name, needsSim, needsConfirm, sim)
             return
         }
         pendingCall = null
-        place(n, sim ?: settings.defaultSim)
+        place(n, sim ?: defaultSim)
     }
+
+    /** Domyślna karta, o ile nadal jest w telefonie – po wymianie karty pytamy od nowa. */
+    private val defaultSim: String? get() = usableSim(settings.defaultSim, sims.map { it.id })
 
     /** Karta SIM zapamiętana dla kontaktu z tym numerem – tylko gdy nadal jest w telefonie. */
     fun contactSimFor(number: String): String? {
@@ -503,7 +520,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun videoCall(number: String) {
         val n = number.trim()
         if (n.isEmpty()) return
-        if (!Dialer.call(ctx, n, contactSimFor(n) ?: settings.defaultSim, video = true)) {
+        if (!Dialer.call(ctx, n, contactSimFor(n) ?: defaultSim, video = true)) {
             openIntent(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", n, null)))
         }
     }
@@ -547,7 +564,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmPending(simId: String?) {
         val p = pendingCall ?: return
         pendingCall = null
-        place(p.number, simId ?: p.simId ?: settings.defaultSim)
+        place(p.number, simId ?: p.simId ?: defaultSim)
     }
 
     private fun place(number: String, simId: String?) {
@@ -560,7 +577,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun voicemail() {
-        if (!Dialer.voicemail(ctx, settings.defaultSim)) toast(tr("Brak numeru poczty głosowej"))
+        if (!Dialer.voicemail(ctx, defaultSim)) toast(tr("Brak numeru poczty głosowej"))
     }
 
     fun speedDial(digit: Int): Boolean {
@@ -641,7 +658,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun shareVCard(id: Long) {
         viewModelScope.launch {
-            val d = withContext(Dispatchers.IO) { contactsRepo.draft(id) } ?: return@launch
+            val d = withContext(Dispatchers.IO) { contactsRepo.fullDraft(id) } ?: return@launch
             val text = VCard.write(d)
             val file = withContext(Dispatchers.IO) {
                 val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
@@ -661,7 +678,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteContacts(ids: Collection<Long>) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { contactsRepo.delete(ids) } }
+            val ok = withContext(Dispatchers.IO) { runCatching { contactsRepo.delete(ids) }.isSuccess }
+            if (!ok) {
+                toast(tr("Nie udało się usunąć kontaktów"))
+                reload()
+                return@launch
+            }
             contacts = contacts.filter { it.id !in ids }
             toast(if (ids.size == 1) tr("Usunięto kontakt") else tr("Usunięto kontakty: {0}", ids.size))
         }
@@ -683,10 +705,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 onSaved(d.id)
                 return@launch
             }
-            val id = withContext(Dispatchers.IO) { runCatching { contactsRepo.save(d) }.getOrNull() }
-            if (id == null && d.id == null) toast(tr("Nie udało się zapisać kontaktu")) else toast(tr("Zapisano"))
-            reload()
-            onSaved(id)
+            simSaving = true
+            val result = withContext(Dispatchers.IO) { runCatching { contactsRepo.save(d) } }
+            simSaving = false
+            // Przy błędzie formularz zostaje otwarty, więc wpisane zmiany nie przepadają.
+            result.onFailure { toast(tr("Nie udało się zapisać kontaktu")) }.onSuccess { id ->
+                toast(tr("Zapisano"))
+                reload()
+                onSaved(id)
+            }
         }
     }
 
@@ -736,9 +763,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun unblock(number: String) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { blockRepo.unblock(number) }
+            val ok = withContext(Dispatchers.IO) { blockRepo.unblock(number) }
             blocked = withContext(Dispatchers.IO) { blockRepo.list() }
-            toast(tr("Odblokowano {0}", PhoneText.pretty(number)))
+            toast(if (ok) tr("Odblokowano {0}", PhoneText.pretty(number)) else tr("Nie udało się odblokować numeru"))
         }
     }
 
@@ -746,17 +773,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteCalls(ids: Collection<Long>) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { callLogRepo.delete(ids) } }
+            val ok = withContext(Dispatchers.IO) { runCatching { callLogRepo.delete(ids) }.isSuccess }
             reload()
-            toast(tr("Usunięto z historii"))
+            toast(if (ok) tr("Usunięto z historii") else tr("Nie udało się usunąć historii"))
         }
     }
 
     fun clearCallLog() {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { callLogRepo.clear() } }
+            val ok = withContext(Dispatchers.IO) { runCatching { callLogRepo.clear() }.isSuccess }
             reload()
-            toast(tr("Historia połączeń wyczyszczona"))
+            toast(if (ok) tr("Historia połączeń wyczyszczona") else tr("Nie udało się usunąć historii"))
         }
     }
 
@@ -772,9 +799,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun mergeContacts(ids: List<Long>) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { contactsRepo.merge(ids) } }
+            val ok = withContext(Dispatchers.IO) { runCatching { contactsRepo.merge(ids) }.isSuccess }
             reload()
-            toast(tr("Kontakty scalone"))
+            toast(if (ok) tr("Kontakty scalone") else tr("Nie udało się scalić kontaktów"))
         }
     }
 
@@ -784,8 +811,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val n = withContext(Dispatchers.IO) {
                 runCatching {
-                    val drafts = contacts.mapNotNull { contactsRepo.draft(it.id) }
-                    ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(VCard.writeAll(drafts).toByteArray()) }
+                    val drafts = contacts.mapNotNull { contactsRepo.fullDraft(it.id) }
+                    ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(VCard.writeAll(drafts).toByteArray()) }
                     drafts.size
                 }.getOrNull()
             }
@@ -822,7 +849,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     val csv = CallLogRepo.toCsv(calls, { Format.kind(it) }, { Format.csvDate(it) })
-                    ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(csv.toByteArray()) }
+                    ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(csv.toByteArray()) }
                 }.isSuccess
             }
             toast(if (ok) tr("Wyeksportowano historię: {0}", calls.size) else tr("Eksport nieudany"))

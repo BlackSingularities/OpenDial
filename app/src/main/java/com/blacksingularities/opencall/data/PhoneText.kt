@@ -46,6 +46,24 @@ object PhoneText {
     }
 
     /**
+     * Numer do wybrania z odnośnika „tel:” albo z historii: zachowuje „*” i „#” (kody USSD) oraz pauzy
+     * „,” i „;”. Parametry odnośnika („;phone-context=…”) znikają, a „;ext=12” staje się dalszymi cyframi.
+     */
+    fun dialable(raw: String): String {
+        val parts = raw.trim().split(';')
+        val tail = parts.drop(1).mapNotNull { p ->
+            when {
+                p.startsWith("ext=", ignoreCase = true) -> p.drop(4)
+                p.contains('=') -> null
+                else -> p
+            }
+        }
+        // „+” ma sens tylko na początku numeru, także wewnątrz kodu („**21*+48…#”).
+        fun clean(s: String) = s.filter { it in '0'..'9' || it in "*#,+" }.replace(Regex("(?<=[0-9,+])\\+"), "")
+        return (listOf(clean(parts.first())) + tail.map(::clean).filter { it.isNotEmpty() }).joinToString(";")
+    }
+
+    /**
      * Klucz porównania numerów: ostatnie 9 cyfr. Dzięki temu „+48 600 100 200”, „0048600100200”
      * i „600-100-200” to ten sam numer – tak jak robi to większość dialerów.
      */
@@ -141,29 +159,44 @@ object PhoneText {
         return out
     }
 
-    /** Czy numer pasuje do reguły blokady: prefiks („0700”, „+48 22”) albo wzorzec z „*”. */
-    fun matchesRule(number: String, rule: String): Boolean {
-        val r = rule.trim()
-        if (r.isEmpty()) return false
-        val n = digits(number)
-        if (r.contains('*')) {
-            val regex = Regex("^" + r.filter { it.isDigit() || it == '*' || it == '+' }
-                .replace("+", "\\+").replace("*", "\\d*") + "$")
-            return regex.matches(n) || regex.matches(n.removePrefix("+"))
+    private const val HOME = "+48"
+
+    /**
+     * Numer albo reguła w jednym zapisie międzynarodowym: „0700…”, „700…” i „0048 700…” → „+48700…”.
+     * Dzięki temu „+44” znaczy Wielką Brytanię, a nie polski numer z kierunkowym 44.
+     */
+    private fun canonical(s: String): String {
+        val x = s.filter { it in '0'..'9' || it == '+' || it == '*' }
+        val intl = when {
+            x.startsWith("+") -> x
+            x.startsWith("00") -> "+" + x.drop(2)
+            // Niektóre sieci podają numer z kodem kraju, ale bez plusa.
+            x.length == 11 && x.startsWith("48") && '*' !in x -> "+$x"
+            else -> HOME + x
         }
-        val rd = digits(r)
-        if (rd.isEmpty()) return false
-        if (n.startsWith(rd)) return true
-        // „0700” ma pasować też do „+48 700…”, a „+48 22” do „22…”.
-        val national = nationalForm(n)
-        return national.startsWith(nationalForm(rd))
+        return if (intl.startsWith(HOME)) HOME + intl.drop(HOME.length).trimStart('0') else intl
     }
 
-    /** Numer bez kodu kraju 48 / 0048 i bez wiodącego zera – uproszczony zapis krajowy. */
-    private fun nationalForm(d: String): String {
-        var x = d.removePrefix("+")
-        if (x.startsWith("0048")) x = x.drop(4) else if (d.startsWith("+48")) x = x.drop(2)
-        return x.trimStart('0')
+    /**
+     * Czy reguła blokady jest dość konkretna. „0”, „00”, „+48” albo „+4*” objęłyby wszystkie krajowe
+     * numery, więc nie działają i nie da się ich dodać.
+     */
+    fun isRuleUsable(rule: String): Boolean {
+        if (rule.none { it in '0'..'9' }) return false
+        if (rule.trim().startsWith("*")) return true
+        val c = canonical(rule)
+        return !(HOME.startsWith(c.substringBefore('*')) && c.substringAfter('*', "").none { it in '0'..'9' })
+    }
+
+    /** Czy numer pasuje do reguły blokady: prefiks („0700”, „+48 22”) albo wzorzec z „*”. */
+    fun matchesRule(number: String, rule: String): Boolean {
+        if (!isRuleUsable(rule) || number.none { it in '0'..'9' }) return false
+        val n = canonical(number.replace("*", ""))
+        val leadingStar = rule.trim().startsWith("*")
+        val r = if (leadingStar) rule.filter { it in '0'..'9' || it == '*' } else canonical(rule)
+        if ('*' !in r) return n.startsWith(r)
+        val regex = Regex(r.replace("+", "\\+").replace("*", "\\d*"))
+        return regex.matches(if (leadingStar) n.removePrefix("+") else n)
     }
 
     /**

@@ -88,27 +88,31 @@ class ContactsRepo(private val context: Context) {
         if (number.isNullOrBlank()) return null
         val key = PhoneText.key(number)
         lookupCache[key]?.let { return it.takeIf { c -> c.contactId != null } }
-        val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
-        val res = runCatching {
-            cr.query(
-                uri,
-                arrayOf(
-                    ContactsContract.PhoneLookup._ID, ContactsContract.PhoneLookup.DISPLAY_NAME,
-                    ContactsContract.PhoneLookup.PHOTO_URI, ContactsContract.PhoneLookup.LOOKUP_KEY,
-                    ContactsContract.PhoneLookup.TYPE, ContactsContract.PhoneLookup.LABEL,
-                ),
-                null, null, null,
-            )?.use { c ->
-                if (c.moveToFirst()) {
-                    val label = Phone.getTypeLabel(context.resources, c.getInt(4), c.getString(5)).toString()
-                    CallerId(c.getString(1), c.getString(2), c.getLong(0), c.getString(3), label)
-                } else {
-                    null
-                }
-            }
-        }.getOrNull()
+        // Błąd odczytu nie trafia do pamięci podręcznej – inaczej znajomy zostałby „nieznanym”.
+        val res = runCatching { queryCaller(number) }.getOrElse { return null }
         lookupCache[key] = res ?: CallerId(null, null, null, null, null)
         return res
+    }
+
+    /** Czy numer jest w kontaktach; null, gdy nie dało się tego sprawdzić (brak uprawnienia, błąd bazy). */
+    fun isKnown(number: String): Boolean? = runCatching { queryCaller(number) != null }.getOrNull()
+
+    private fun queryCaller(number: String): CallerId? {
+        val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+        val cursor = cr.query(
+            uri,
+            arrayOf(
+                ContactsContract.PhoneLookup._ID, ContactsContract.PhoneLookup.DISPLAY_NAME,
+                ContactsContract.PhoneLookup.PHOTO_URI, ContactsContract.PhoneLookup.LOOKUP_KEY,
+                ContactsContract.PhoneLookup.TYPE, ContactsContract.PhoneLookup.LABEL,
+            ),
+            null, null, null,
+        ) ?: error("PhoneLookup")
+        return cursor.use { c ->
+            if (!c.moveToFirst()) return null
+            val label = Phone.getTypeLabel(context.resources, c.getInt(4), c.getString(5)).toString()
+            CallerId(c.getString(1), c.getString(2), c.getLong(0), c.getString(3), label)
+        }
     }
 
     fun clearCache() = lookupCache.clear()
@@ -133,6 +137,9 @@ class ContactsRepo(private val context: Context) {
 
     /** Formularz edycji z istniejącego kontaktu. */
     fun draft(id: Long): ContactDraft? = writer.draft(id)
+
+    /** Komplet danych ze wszystkich połączonych wpisów – do udostępniania, kodu QR i kopii zapasowej. */
+    fun fullDraft(id: Long): ContactDraft? = writer.fullDraft(id)
 
     /** Zapis kontaktu (nowy, zmiana albo przeniesienie do innego konta). Zwraca id kontaktu. */
     fun save(d: ContactDraft): Long? = writer.save(d)
@@ -211,8 +218,10 @@ class ContactsRepo(private val context: Context) {
                 }
             }
         }
-        val ops = ids.map { ContentProviderOperation.newDelete(ContentUris.withAppendedId(Contacts.CONTENT_URI, it)).build() }
-        cr.applyBatch(ContactsContract.AUTHORITY, ArrayList(ops))
+        // Dostawca kontaktów przyjmuje najwyżej 500 operacji naraz.
+        ids.chunked(200).forEach { chunk ->
+            cr.applyBatch(ContactsContract.AUTHORITY, ArrayList(chunk.map { ContentProviderOperation.newDelete(ContentUris.withAppendedId(Contacts.CONTENT_URI, it)).build() }))
+        }
     }
 
     /** Konta, w których są już kontakty – do wyboru przy tworzeniu nowego (bez uprawnienia GET_ACCOUNTS). */
@@ -227,7 +236,7 @@ class ContactsRepo(private val context: Context) {
                 // Konta tylko do odczytu (np. komunikatory) pomijamy – nie przyjmą nowego kontaktu.
                 // Konta SIM też: pełny kontakt (e-maile, adresy, zdjęcie) się na kartę nie zmieści,
                 // więc karty dochodzą niżej jako osobne pozycje z zapisem przez SimRepo.
-                if (type != null && name != null && !type.contains("whatsapp") && !type.contains("telegram") && !type.contains("signal") &&
+                if (type != null && name != null && !readOnlyAccount(type) &&
                     !sim.isSimAccount(type, name, cards)
                 ) {
                     set.add(AccountRef(type, name))

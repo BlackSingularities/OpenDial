@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_DIAL, Intent.ACTION_VIEW, Intent.ACTION_CALL_BUTTON -> {
                 val data = intent.data
                 when {
-                    data?.scheme == "tel" -> openDialer(data.schemeSpecificPart ?: "")
+                    data?.scheme == "tel" -> openDialer(telNumber(data))
                     data?.scheme == "voicemail" -> vm.voicemail()
                     data != null && data.authority == ContactsContract.AUTHORITY -> openContact(data)
                     intent.action == Intent.ACTION_DIAL || intent.action == Intent.ACTION_CALL_BUTTON -> openDialer("")
@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
                 if (!dial && number.isNotBlank() && com.blacksingularities.opencall.call.Dialer.isEmergency(this, number)) {
                     vm.call(number)
                 } else {
-                    openDialer(number)
+                    openDialer(intent.data?.takeIf { it.scheme == "tel" }?.let(::telNumber).orEmpty())
                 }
             }
             com.blacksingularities.opencall.launcher.Launcher.ACTION_CALL_FAVORITE -> {
@@ -157,9 +157,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Numer z „tel:”. Niezakodowane „#” („tel:*100#”) Android uznaje za początek fragmentu – doklejamy je z powrotem. */
+    private fun telNumber(uri: Uri): String = uri.schemeSpecificPart.orEmpty() + uri.fragment?.let { "#$it" }.orEmpty()
+
     private fun openDialer(number: String) {
         vm.stack.clear()
-        vm.dialed = PhoneText.digits(Uri.decode(number)).ifEmpty { number.filter { it.isDigit() || it in "+*#" } }
+        vm.dialed = PhoneText.dialable(number)
         vm.openKeypad()
     }
 

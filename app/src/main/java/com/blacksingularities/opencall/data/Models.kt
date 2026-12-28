@@ -177,7 +177,20 @@ data class ContactDraft(
     val sendToVoicemail: Boolean = false,
     /** Edytowany kontakt z karty SIM: jego dotychczasowa nazwa i numer (do odszukania rekordu). */
     val simOriginal: Pair<String, String>? = null,
+    /** Stan przy otwarciu formularza: przy zapisie zmieniają się tylko te części, które naprawdę edytowano. */
+    val original: ContactDraft? = null,
+    /** Wiersze (Data._ID), których formularz nie pokazuje – np. druga notatka; zapis ich nie usuwa. */
+    val keepRows: Set<Long> = emptySet(),
+    /** Ile innych wpisów (np. z drugiego konta) jest połączonych w ten sam kontakt. */
+    val linkedCount: Int = 0,
 ) {
+    /** Części kontaktu różniące się od stanu przy otwarciu; dla nowego kontaktu – wszystkie. */
+    fun changedParts(): Set<ContactPart> {
+        val o = original ?: return ContactPart.entries.toSet()
+        return ContactPart.entries.filter { it.of(this) != it.of(o) }.toSet()
+    }
+
+
     val displayName: String
         get() = listOf(prefix, given, middle, family, suffix).filter { it.isNotBlank() }.joinToString(" ").trim()
 
@@ -207,6 +220,56 @@ data class ContactDraft(
     override fun hashCode(): Int = toList().hashCode()
 }
 
+/** Część kontaktu zapisywana osobno (jeden typ danych w ContactsContract). */
+enum class ContactPart(val of: (ContactDraft) -> Any?) {
+    NAME({ listOf(it.prefix, it.given, it.middle, it.family, it.suffix, it.phoneticGiven, it.phoneticMiddle, it.phoneticFamily) }),
+    PHONE({ it.phones }),
+    EMAIL({ it.emails }),
+    ADDRESS({ it.addresses }),
+    WEBSITE({ it.websites }),
+    WORK({ listOf(it.organization, it.title, it.department, it.jobDescription) }),
+    NICKNAME({ it.nickname }),
+    NOTE({ it.note }),
+    EVENT({ listOf(it.birthday, it.events) }),
+    RELATION({ it.relations }),
+    IM({ it.ims }),
+    SIP({ it.sip }),
+}
+
+/** Konta komunikatorów, które nie przyjmują zmian z zewnątrz. */
+fun readOnlyAccount(type: String?): Boolean = type != null && listOf("whatsapp", "telegram", "signal").any { it in type }
+
+/** Łączy dane połączonych wpisów w jeden kontakt: pierwsza niepusta nazwa i firma, listy bez powtórzeń. */
+fun mergeDrafts(list: List<ContactDraft>): ContactDraft? {
+    if (list.size < 2) return list.firstOrNull()
+    val name = list.firstOrNull { it.displayName.isNotBlank() } ?: list.first()
+    val work = list.firstOrNull { d -> listOf(d.organization, d.title, d.department, d.jobDescription).any { it.isNotBlank() } } ?: name
+    fun fields(get: (ContactDraft) -> List<DraftField>, same: (String, String) -> Boolean = { a, b -> a.trim().equals(b.trim(), ignoreCase = true) }): List<DraftField> {
+        val out = ArrayList<DraftField>()
+        list.flatMap(get).filter { it.value.isNotBlank() }.forEach { f -> if (out.none { it.type == f.type && it.label == f.label && same(it.value, f.value) }) out.add(f) }
+        return out
+    }
+    fun contactPoints(get: (ContactDraft) -> List<DraftField>, same: (String, String) -> Boolean) =
+        list.flatMap(get).filter { it.value.isNotBlank() }.fold(emptyList<DraftField>()) { out, f -> if (out.any { same(it.value, f.value) }) out else out + f }
+    return name.copy(
+        nickname = list.firstNotNullOfOrNull { it.nickname.ifBlank { null } }.orEmpty(),
+        organization = work.organization,
+        title = work.title,
+        department = work.department,
+        jobDescription = work.jobDescription,
+        phones = contactPoints({ it.phones }, PhoneText::sameNumber).ifEmpty { name.phones },
+        emails = contactPoints({ it.emails }) { a, b -> a.trim().equals(b.trim(), ignoreCase = true) },
+        addresses = list.flatMap { it.addresses }.filter { !it.isBlank }.distinctBy { it.formatted.lowercase() },
+        websites = fields({ it.websites }),
+        birthday = list.firstNotNullOfOrNull { it.birthday.ifBlank { null } }.orEmpty(),
+        events = fields({ it.events }),
+        relations = fields({ it.relations }),
+        ims = fields({ it.ims }),
+        sip = fields({ it.sip }),
+        note = list.map { it.note.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n"),
+    )
+}
+
 data class DraftField(val value: String, val type: Int, val label: String? = null, val primary: Boolean = false)
 
 /** Konto, do którego trafia nowy kontakt (null = pamięć telefonu). */
@@ -224,6 +287,9 @@ data class AccountRef(
 
 /** Karta SIM / konto telefoniczne do wybierania numeru. */
 data class SimAccount(val id: String, val label: String, val number: String?, val slot: Int, val color: Int)
+
+/** Zapamiętana karta tylko wtedy, gdy nadal jest w telefonie; przed wczytaniem listy kart ([ids] puste) – bez zmian. */
+fun usableSim(id: String?, ids: List<String>): String? = id?.takeIf { ids.isEmpty() || it in ids }
 
 /** Para kontaktów prawdopodobnie zdublowanych. */
 data class DuplicateGroup(val reason: String, val contacts: List<Contact>)

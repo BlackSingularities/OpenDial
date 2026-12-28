@@ -1,5 +1,15 @@
 # Zmiany
 
+## 1.1.8
+
+- **Android 10 i 11**: poprawiona obsługa połączeń, która na tych wersjach mogła kończyć się błędem aplikacji.
+- **Dwie karty SIM**: gdy nie ma karty domyślnej, ekran rozmowy pyta, z której zadzwonić – także przy „Oddzwoń” z powiadomienia. Karta wyjęta z telefonu nie jest już używana jako domyślna.
+- **Reguły blokad**: „+44” nie blokuje już polskich numerów z kierunkowym 44, a wzorce z gwiazdką działają niezależnie od zapisu numeru. Reguły obejmujące wszystkich („0”, „00”, „+48”) są wyłączone i oznaczone na liście.
+- **Blokowanie spoza kontaktów**: bez dostępu do kontaktów połączenia są przepuszczane, a nie odrzucane.
+- **Kontakty**: edycja zmienia tylko to, co poprawiasz – dodatkowe notatki i firmy zostają. Przy nieudanym zapisie formularz zostaje otwarty. Udostępnianie, kod QR i kopia obejmują wszystkie połączone wpisy.
+- **Kody z odnośników**: `*100#` i pauzy w numerze nie są już obcinane.
+- Kontakty i historia odświeżają się od razu po nadaniu uprawnień, a czujnik zbliżeniowy wyłącza się także po rozmowie zakończonej w tle.
+
 ## 1.1.7
 
 - **Powiadomienia bez ucinania**: po rozwinięciu widać całą treść – nazwę razem z numerem, powód blokady, pełną listę urodzin, a przy kilku nieodebranych każde z nich z godziną.

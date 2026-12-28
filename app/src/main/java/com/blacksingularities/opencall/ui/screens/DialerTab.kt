@@ -263,7 +263,7 @@ fun DialerPanel(vm: AppViewModel, onCollapse: () -> Unit) {
                             .reactive(tr("Zadzwoń")) {
                                 if (digits.isEmpty()) {
                                     // Puste pole: ostatni wybierany numer, jak w klasycznych telefonach.
-                                    vm.calls.firstOrNull { it.kind == CallKind.OUTGOING }?.let { vm.dialed = PhoneText.digits(it.number) }
+                                    vm.calls.firstOrNull { it.kind == CallKind.OUTGOING }?.let { vm.dialed = PhoneText.dialable(it.number) }
                                 } else {
                                     vm.call(digits, vm.contactFor(digits)?.name)
                                     vm.dialed = ""

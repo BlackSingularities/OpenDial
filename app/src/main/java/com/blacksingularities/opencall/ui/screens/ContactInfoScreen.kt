@@ -157,7 +157,7 @@ fun ContactInfoScreen(vm: AppViewModel, contactId: Long?, number: String?) {
     }
     LaunchedEffect(showQr) {
         if (!showQr || d == null) return@LaunchedEffect
-        qrText = withContext(Dispatchers.IO) { runCatching { vm.contactsRepo.draft(d.id) }.getOrNull()?.let { VCard.write(it.copy(note = "")) } }
+        qrText = withContext(Dispatchers.IO) { runCatching { vm.contactsRepo.fullDraft(d.id) }.getOrNull()?.let { VCard.write(it.copy(note = "")) } }
         if (qrText == null) {
             showQr = false
             vm.toast(tr("Nie udało się przygotować kodu QR"))
@@ -535,7 +535,7 @@ fun ContactInfoScreen(vm: AppViewModel, contactId: Long?, number: String?) {
                 0 -> vm.copy(n)
                 1 -> vm.shareText(PhoneText.pretty(n))
                 2 -> {
-                    vm.dialed = PhoneText.digits(n)
+                    vm.dialed = PhoneText.dialable(n)
                     vm.stack.clear()
                     vm.openKeypad()
                 }

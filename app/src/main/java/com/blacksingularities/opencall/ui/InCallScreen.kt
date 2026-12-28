@@ -71,6 +71,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.PhonePaused
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.SwapCalls
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -116,6 +117,7 @@ import com.blacksingularities.opencall.data.AppSettings
 import com.blacksingularities.opencall.data.PhoneText
 import com.blacksingularities.opencall.i18n.tr
 import com.blacksingularities.opencall.ui.components.ActionRow
+import com.blacksingularities.opencall.ui.components.ChoiceDialog
 import com.blacksingularities.opencall.ui.components.DarkDialog
 import com.blacksingularities.opencall.ui.components.DarkField
 import com.blacksingularities.opencall.ui.components.PillButton
@@ -299,6 +301,7 @@ fun InCallScreen(
     if (rttPanel && primary != null && !primary.ended) {
         RttPanel(primary) { rttPanel = false }
     }
+    if (primary?.selectingAccount == true) AccountPicker(primary)
     RttRequestDialog(onAccepted = { rttPanel = true })
     if (routes && audio != null) {
         AudioRouteDialog(audio) { routes = false }
@@ -318,6 +321,18 @@ fun InCallScreen(
             }
         }
     }
+}
+
+/** Telecom pyta o kartę SIM (np. „Oddzwoń” bez karty domyślnej). Anulowanie kończy połączenie. */
+@Composable
+private fun AccountPicker(c: CallView) {
+    val choices = remember(c.call) { CallManager.accountChoices(c.call) }
+    ChoiceDialog(
+        tr("Zadzwoń z karty"),
+        choices.map { Icons.Rounded.SimCard to listOfNotNull(it.label, it.number).joinToString(" · ") },
+        onDismiss = { c.call.disconnect() },
+        subtitle = if (choices.isEmpty()) tr("Brak dostępnej karty SIM") else c.title.ifBlank { null },
+    ) { i -> CallManager.selectAccount(c.call, choices[i]) }
 }
 
 /**
@@ -430,6 +445,7 @@ private fun ReplySheet(c: CallView, settings: AppSettings, onDismiss: () -> Unit
 
 private fun stateText(c: CallView): String = when {
     c.ringing -> if (c.video) tr("Połączenie wideo") else tr("Połączenie przychodzące")
+    c.selectingAccount -> tr("Wybierz kartę SIM")
     c.dialing -> tr("Łączenie…")
     c.held -> tr("Zawieszone")
     c.ended -> tr("Połączenie zakończone")
@@ -529,7 +545,7 @@ private fun StatusLabel(c: CallView, ended: Boolean) {
         ended -> endReason(c.disconnect) to Palette.Record
         c.ringing -> stateText(c) to Palette.Call.TextDim
         c.held -> tr("Zawieszone") to Palette.Hold
-        c.dialing -> stateText(c) to Palette.Call.TextDim
+        c.dialing || c.selectingAccount -> stateText(c) to Palette.Call.TextDim
         else -> tr("Rozmowa") to Palette.Call.TextDim
     }
     Text(

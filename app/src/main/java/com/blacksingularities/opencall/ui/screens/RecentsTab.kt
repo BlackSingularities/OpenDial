@@ -459,7 +459,7 @@ private fun CallMenu(vm: AppViewModel, g: CallGroup, onDismiss: () -> Unit) {
                 com.blacksingularities.opencall.ui.components.ActionRow(Icons.Rounded.ContentCopy, tr("Kopiuj numer")) { go { vm.copy(e.number) } }
                 com.blacksingularities.opencall.ui.components.ActionRow(Icons.Rounded.Call, tr("Edytuj numer przed połączeniem")) {
                     go {
-                        vm.dialed = PhoneText.digits(e.number)
+                        vm.dialed = PhoneText.dialable(e.number)
                         vm.openKeypad()
                     }
                 }

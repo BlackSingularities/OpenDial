@@ -27,7 +27,7 @@ class CallService : InCallService() {
         ) {
             Dialer.markEmergency(this)
         }
-        if (call.details.state != Call.STATE_RINGING) {
+        if (call.stateCompat != Call.STATE_RINGING) {
             // Połączenie wychodzące – ekran rozmowy od razu.
             startActivity(CallActivity.intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }

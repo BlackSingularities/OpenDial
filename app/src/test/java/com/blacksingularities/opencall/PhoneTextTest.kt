@@ -54,6 +54,46 @@ class PhoneTextTest {
     }
 
     @Test
+    fun tooBroadRulesBlockNobody() {
+        listOf("0", "00", "+48", "0048", "+4", "+4*", "0*", "*", "+").forEach { rule ->
+            assertFalse(rule, PhoneText.isRuleUsable(rule))
+            listOf("+48600100200", "600100200", "+491701234567", "112").forEach { assertFalse("$rule / $it", PhoneText.matchesRule(it, rule)) }
+        }
+        assertTrue(PhoneText.isRuleUsable("+44"))
+        assertTrue(PhoneText.isRuleUsable("+48 22 30*"))
+    }
+
+    @Test
+    fun countryRulesDoNotCatchPolishAreaCodes() {
+        assertFalse(PhoneText.matchesRule("+48441234567", "+44"))
+        assertFalse(PhoneText.matchesRule("331234567", "+33"))
+        assertFalse(PhoneText.matchesRule("+447911123456", "44"))
+        assertTrue(PhoneText.matchesRule("+447911123456", "+44"))
+        assertTrue(PhoneText.matchesRule("00447911123456", "0044"))
+        assertTrue(PhoneText.matchesRule("+48441234567", "44"))
+    }
+
+    @Test
+    fun wildcardRulesIgnoreNumberFormat() {
+        listOf("+48223012345", "223012345", "0048223012345", "48223012345").forEach { assertTrue(it, PhoneText.matchesRule(it, "+48 22 30*")) }
+        assertFalse(PhoneText.matchesRule("+48224012345", "+48 22 30*"))
+        assertTrue(PhoneText.matchesRule("+48700123456", "0700*"))
+        assertTrue(PhoneText.matchesRule("+48600100999", "*999"))
+        assertFalse(PhoneText.matchesRule("+48600100998", "*999"))
+    }
+
+    @Test
+    fun dialableKeepsCodesAndPauses() {
+        assertEquals("*100#", PhoneText.dialable("*100#"))
+        assertEquals("*#06#", PhoneText.dialable("*#06#"))
+        assertEquals("**21*+48600100200#", PhoneText.dialable("**21*+48600100200#"))
+        assertEquals("+48221234567,,12#", PhoneText.dialable("+48 22 123-45-67,,12#"))
+        assertEquals("221234567;12", PhoneText.dialable("221234567;12"))
+        assertEquals("+48221234567;12", PhoneText.dialable("+48-22-1234567;ext=12;phone-context=example.com"))
+        assertEquals("", PhoneText.dialable(""))
+    }
+
+    @Test
     fun blockRules() {
         assertTrue(PhoneText.matchesRule("0700123456", "0700"))
         assertTrue(PhoneText.matchesRule("+48700123456", "0700"))

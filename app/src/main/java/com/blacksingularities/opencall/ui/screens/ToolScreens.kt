@@ -94,6 +94,9 @@ fun BlockedScreen(vm: AppViewModel) {
         if (!vm.isDefaultDialer) {
             Text(tr("Blokowanie działa, gdy OpenDial jest domyślną aplikacją telefonu."), color = Palette.Record, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
         }
+        if ((s.blockUnknown || s.silenceUnknown) && !vm.hasContacts) {
+            Text(tr("Filtry „spoza kontaktów” nie działają bez dostępu do kontaktów."), color = Palette.Record, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
+        }
         Group(tr("Filtry")) {
             SwitchRow(Icons.Rounded.VisibilityOff, tr("Blokuj numery ukryte"), tr("Połączenia bez numeru („Numer prywatny”)"), s.blockHidden) { v -> vm.updateSettings { it.copy(blockHidden = v) } }
             SwitchRow(Icons.Rounded.PersonOff, tr("Blokuj spoza kontaktów"), tr("Odrzucaj numery, których nie masz w kontaktach"), s.blockUnknown) { v -> vm.updateSettings { it.copy(blockUnknown = v) } }
@@ -106,7 +109,7 @@ fun BlockedScreen(vm: AppViewModel) {
                 Text(tr("Np. „0700” (linie płatne), „+48 22 30*” (telemarketing). Gwiazdka zastępuje dowolne cyfry."), color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
             }
             s.blockRules.forEach { r ->
-                ActionRow(Icons.Rounded.FilterAlt, r, tr("Dotknij, aby usunąć")) { vm.updateSettings { it.copy(blockRules = it.blockRules - r) } }
+                ActionRow(Icons.Rounded.FilterAlt, r, if (PhoneText.isRuleUsable(r)) tr("Dotknij, aby usunąć") else tr("Zbyt ogólna – nie działa. Dotknij, aby usunąć")) { vm.updateSettings { it.copy(blockRules = it.blockRules - r) } }
             }
             ActionRow(Icons.Rounded.Add, tr("Dodaj regułę")) {
                 input = ""
@@ -136,7 +139,7 @@ fun BlockedScreen(vm: AppViewModel) {
                     adding = false
                     addingRule = false
                 }
-                PillButton(if (adding) tr("Zablokuj") else tr("Dodaj"), danger = adding, enabled = input.any { it.isDigit() }) {
+                PillButton(if (adding) tr("Zablokuj") else tr("Dodaj"), danger = adding, enabled = if (adding) input.any { it.isDigit() } else PhoneText.isRuleUsable(input)) {
                     if (adding) vm.block(input.trim()) else vm.updateSettings { it.copy(blockRules = (it.blockRules + input.trim()).distinct()) }
                     adding = false
                     addingRule = false
@@ -144,6 +147,9 @@ fun BlockedScreen(vm: AppViewModel) {
             },
         ) {
             DarkField(input, { input = it.filter { c -> c.isDigit() || c in "+* " } }, if (adding) tr("Numer telefonu") else tr("Prefiks, np. 0700 albo +48 800*"), keyboard = KeyboardType.Phone)
+            if (addingRule && input.any { it.isDigit() } && !PhoneText.isRuleUsable(input)) {
+                Text(tr("Ta reguła objęłaby wszystkie krajowe numery. Dopisz kolejne cyfry."), color = Palette.Record, fontSize = 12.sp)
+            }
         }
     }
 }

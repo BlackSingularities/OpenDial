@@ -56,6 +56,28 @@ object Dialer {
         return runCatching { telecom(context).callCapablePhoneAccounts.firstOrNull { it.id == simId } }.getOrNull()
     }
 
+    /** Karta (konto telefoniczne) do wyboru w trakcie łączenia. */
+    class AccountChoice(val handle: PhoneAccountHandle, val label: String, val number: String?)
+
+    /** Konta podane przez Telecom razem z pytaniem o kartę, a gdy ich nie ma – wszystkie zdolne do połączeń. */
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun accountChoices(context: Context, call: android.telecom.Call): List<AccountChoice> {
+        val tm = telecom(context)
+        val offered = listOfNotNull(call.details?.intentExtras, call.details?.extras).firstNotNullOfOrNull { b ->
+            runCatching { b.getParcelableArrayList<PhoneAccountHandle>(android.telecom.Call.AVAILABLE_PHONE_ACCOUNTS) }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }
+        val handles = offered ?: runCatching { tm.callCapablePhoneAccounts }.getOrNull().orEmpty()
+        return handles.mapIndexed { i, h ->
+            val acc = runCatching { tm.getPhoneAccount(h) }.getOrNull()
+            AccountChoice(
+                h,
+                acc?.label?.toString()?.takeIf { it.isNotBlank() } ?: "SIM ${i + 1}",
+                acc?.address?.schemeSpecificPart?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+
     // ---- Numery alarmowe -----------------------------------------------------------------------
 
     /** Numery alarmowe na wypadek braku karty SIM / usługi telefonii (system zna listę z sieci i karty). */
