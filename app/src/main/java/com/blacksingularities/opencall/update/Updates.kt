@@ -13,6 +13,8 @@ data class ReleaseInfo(
     val assetUrl: String,
     val sizeBytes: Long,
     val pageUrl: String,
+    /** SHA-256 pliku (małe litery) z pola „digest” GitHuba; pusty, gdy serwer go nie podał. */
+    val sha256: String = "",
 )
 
 sealed interface UpdateState {
@@ -31,6 +33,7 @@ fun parseRelease(json: String, assetSuffix: String = ".apk"): ReleaseInfo {
     val o = JSONObject(json)
     var url = ""
     var size = 0L
+    var sha256 = ""
     val assets = o.optJSONArray("assets")
     if (assets != null) {
         for (i in 0 until assets.length()) {
@@ -41,6 +44,7 @@ fun parseRelease(json: String, assetSuffix: String = ".apk"): ReleaseInfo {
             if (name.endsWith(assetSuffix)) {
                 url = a.optString("browser_download_url")
                 size = a.optLong("size")
+                sha256 = a.optString("digest").lowercase().removePrefix("sha256:").takeIf { d -> d.length == 64 && d.all { it in '0'..'9' || it in 'a'..'f' } }.orEmpty()
                 break
             }
         }
@@ -51,6 +55,7 @@ fun parseRelease(json: String, assetSuffix: String = ".apk"): ReleaseInfo {
         assetUrl = url,
         sizeBytes = size,
         pageUrl = "",
+        sha256 = sha256,
     )
 }
 

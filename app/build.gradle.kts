@@ -61,7 +61,7 @@ android {
         buildConfig = true
     }
     lint {
-        abortOnError = false
+        abortOnError = true
         checkReleaseBuilds = false
     }
     packaging {
@@ -88,8 +88,6 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // Kod QR kontaktu (vCard) – sam koder, bez kamery i bez usług Google.
     implementation("com.google.zxing:core:3.5.3")
-
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
 
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

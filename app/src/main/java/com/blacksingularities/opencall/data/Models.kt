@@ -1,5 +1,7 @@
 package com.blacksingularities.opencall.data
 
+import com.blacksingularities.opencall.i18n.tr
+
 /** Kontakt na liście: dane potrzebne do wyświetlenia, wyszukiwania i wybierania T9. */
 data class Contact(
     val id: Long,
@@ -115,11 +117,14 @@ data class PostalField(
     val country: String = "",
     val type: Int = 1,
     val label: String? = null,
+    /** Skrytka pocztowa – osobna kolumna systemu, nie część ulicy. */
+    val pobox: String = "",
 ) {
     /** Zapis w jednej linii (do mapy i listy): „ul. Długa 1, 00-001 Warszawa, Polska”. */
     val formatted: String
         get() = listOf(
             street.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", "),
+            if (pobox.isBlank()) "" else tr("skr. poczt. {0}", pobox.trim()),
             listOf(postcode.trim(), city.trim()).filter { it.isNotEmpty() }.joinToString(" "),
             region.trim(),
             country.trim(),
@@ -172,6 +177,8 @@ data class ContactDraft(
     /** Zaznaczone grupy (Groups._ID) i te, które były przy otwarciu formularza. */
     val groups: Set<Long> = emptySet(),
     val originalGroups: Set<Long> = emptySet(),
+    /** Nazwy grup w kopii i imporcie (identyfikatory są inne na każdym telefonie). */
+    val groupNames: List<String> = emptyList(),
     val starred: Boolean = false,
     val ringtone: String? = null,
     val sendToVoicemail: Boolean = false,
@@ -214,7 +221,7 @@ data class ContactDraft(
     private fun toList(): List<Any?> = listOf(
         id, rawContactId, prefix, given, middle, family, suffix, phoneticGiven, phoneticMiddle, phoneticFamily, nickname,
         organization, title, department, jobDescription, phones, emails, addresses, websites, birthday, events, relations,
-        ims, sip, note, photoChanged, account, originalAccount, groups, originalGroups, starred, ringtone, sendToVoicemail, simOriginal,
+        ims, sip, note, photoChanged, account, originalAccount, groups, originalGroups, groupNames, starred, ringtone, sendToVoicemail, simOriginal,
     )
 
     override fun hashCode(): Int = toList().hashCode()

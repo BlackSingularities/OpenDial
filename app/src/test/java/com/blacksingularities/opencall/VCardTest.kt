@@ -80,6 +80,71 @@ class VCardTest {
     }
 
     @Test
+    fun backslashBeforeNIsNotANewLine() {
+        val d = ContactDraft(given = "Jan", note = "C:\\nowy\\, plik; koniec\\\nDruga linia")
+        assertEquals(d.note, VCard.parse(VCard.write(d)).single().note)
+    }
+
+    @Test
+    fun backupKeepsPhotoGroupsLabelsAndOptions() {
+        val photo = ByteArray(5000) { (it * 7).toByte() }
+        val d = ContactDraft(
+            given = "Jan",
+            phones = listOf(DraftField("600100200", 0, "Działka; lato: \"dom\""), DraftField("600100201", 17), DraftField("600100202", 2)),
+            emails = listOf(DraftField("a@example.com", 0, "Szkoła"), DraftField("b@example.com", 4)),
+            addresses = listOf(PostalField(city = "Łódź", pobox = "12", type = 0, label = "Skrytka")),
+            photo = photo,
+            photoChanged = true,
+            groupNames = listOf("Rodzina", "Praca, biuro"),
+            starred = true,
+            ringtone = "content://media/1?title=a,b",
+            sendToVoicemail = true,
+        )
+        val p = VCard.parse(VCard.write(d, backup = true)).single()
+        assertEquals(listOf(0, 17, 2), p.phones.map { it.type })
+        assertEquals("Działka; lato: 'dom'", p.phones[0].label)
+        assertEquals(listOf(0, 4), p.emails.map { it.type })
+        assertEquals("Szkoła", p.emails[0].label)
+        assertEquals(d.addresses, p.addresses)
+        assertTrue(photo.contentEquals(p.photo))
+        assertEquals(d.groupNames, p.groupNames)
+        assertTrue(p.starred)
+        assertEquals(d.ringtone, p.ringtone)
+        assertTrue(p.sendToVoicemail)
+        // Kontakt wysłany komuś innemu nie zdradza grup ani ustawień.
+        val shared = VCard.parse(VCard.write(d)).single()
+        assertTrue(shared.groupNames.isEmpty())
+        assertFalse(shared.starred)
+        assertEquals(null, shared.ringtone)
+    }
+
+    @Test
+    fun appleLabelsAndPhotos() {
+        val text = "BEGIN:VCARD\nVERSION:3.0\nFN:Jan\nitem1.TEL:600100200\nitem1.X-ABLabel:Domek\nitem2.EMAIL:a@example.com\nitem2.X-ABLabel:_\$!<Work>!\$_\n" +
+            "PHOTO;ENCODING=BASE64;JPEG:AQID\n BAU=\nPHOTO;VALUE=uri:https://example.com/a.jpg\nEND:VCARD"
+        val p = VCard.parse(text).single()
+        assertEquals("Domek", p.phones.single().label)
+        assertEquals("Work", p.emails.single().label)
+        assertEquals(listOf<Byte>(1, 2, 3, 4, 5), p.photo!!.toList())
+    }
+
+    @Test
+    fun poBoxIsSeparateFromStreet() {
+        val p = VCard.parse("BEGIN:VCARD\nFN:Jan\nADR;TYPE=WORK:77;lok. 3;Długa 1;Warszawa;;00-001;Polska\nEND:VCARD").single().addresses.single()
+        assertEquals("77", p.pobox)
+        assertEquals("lok. 3\nDługa 1", p.street)
+        assertTrue(p.formatted.contains("77"))
+    }
+
+    @Test
+    fun companyOrNumberDoesNotBecomeAName() {
+        val firm = VCard.parse(VCard.write(ContactDraft(organization = "ACME", phones = listOf(DraftField("600100200", 2))))).single()
+        assertEquals("", firm.given)
+        assertEquals("ACME", firm.organization)
+        assertEquals("", VCard.parse(VCard.write(ContactDraft(phones = listOf(DraftField("600100200", 2))))).single().given)
+    }
+
+    @Test
     fun eventDates() {
         assertEquals(Triple(1990, 5, 12), ContactKinds.parseDate("1990-05-12"))
         assertEquals(Triple(null, 3, 8), ContactKinds.parseDate("--03-08"))

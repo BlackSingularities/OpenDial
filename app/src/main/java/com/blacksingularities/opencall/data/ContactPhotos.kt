@@ -2,37 +2,14 @@
 
 package com.blacksingularities.opencall.data
 
-import android.content.ContentProviderOperation
-import android.content.ContentUris
-import android.content.ContentValues
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.ContactsContract
-import android.provider.ContactsContract.CommonDataKinds.Email
-import android.provider.ContactsContract.CommonDataKinds.Event
-import android.provider.ContactsContract.CommonDataKinds.GroupMembership
 import android.provider.ContactsContract.CommonDataKinds.Im
-import android.provider.ContactsContract.CommonDataKinds.Nickname
-import android.provider.ContactsContract.CommonDataKinds.Note
-import android.provider.ContactsContract.CommonDataKinds.Organization
-import android.provider.ContactsContract.CommonDataKinds.Phone
-import android.provider.ContactsContract.CommonDataKinds.Photo
-import android.provider.ContactsContract.CommonDataKinds.Relation
-import android.provider.ContactsContract.CommonDataKinds.SipAddress
-import android.provider.ContactsContract.CommonDataKinds.StructuredName
-import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
-import android.provider.ContactsContract.CommonDataKinds.Website
-import android.provider.ContactsContract.Contacts
-import android.provider.ContactsContract.Data
-import android.provider.ContactsContract.Groups
-import android.provider.ContactsContract.RawContacts
-import com.blacksingularities.opencall.i18n.tr
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.ConcurrentHashMap
 
 /** Zdjęcia kontaktu: wczytanie do kadrowania (z obrotem EXIF) i zapis wyciętego kwadratu. */
 internal class ContactPhotos(private val repo: ContactsRepo) {
@@ -55,6 +32,24 @@ internal class ContactPhotos(private val repo: ContactsRepo) {
             } ?: 0
         }.getOrDefault(0)
         if (rotation == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+    }.getOrNull()
+
+    /** Zdjęcie z pliku vCard: małe bez zmian, duże zmniejszone do 720 px; null, gdy to nie jest obraz. */
+    fun shrink(bytes: ByteArray): ByteArray? = runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        val side = maxOf(o.outWidth, o.outHeight)
+        if (side <= 0) return null
+        if (side <= 1024 && bytes.size <= 400_000) return bytes
+        var sample = 1
+        while (side / (sample * 2) >= 720) sample *= 2
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        val k = 720f / maxOf(bmp.width, bmp.height)
+        val small = if (k < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt().coerceAtLeast(1), (bmp.height * k).toInt().coerceAtLeast(1), true) else bmp
+        ByteArrayOutputStream().use { out ->
+            small.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            out.toByteArray()
+        }
     }.getOrNull()
 
     /** Wycina kwadrat (współrzędne w pikselach [bmp]) i zapisuje jako JPEG do 720×720. */

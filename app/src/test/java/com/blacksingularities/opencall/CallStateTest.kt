@@ -38,6 +38,16 @@ class CallStateTest {
     }
 
     @Test
+    fun codesAreNotEmergencyNumbers() {
+        assertEquals("112", com.blacksingularities.opencall.call.Dialer.emergencyCandidate("112"))
+        assertEquals("112", com.blacksingularities.opencall.call.Dialer.emergencyCandidate(" 1 12 "))
+        assertNull(com.blacksingularities.opencall.call.Dialer.emergencyCandidate("*112#"))
+        assertNull(com.blacksingularities.opencall.call.Dialer.emergencyCandidate("*#997#"))
+        assertNull(com.blacksingularities.opencall.call.Dialer.emergencyCandidate("+48112"))
+        assertNull(com.blacksingularities.opencall.call.Dialer.emergencyCandidate("600100200"))
+    }
+
+    @Test
     fun removedSimIsNotUsed() {
         assertEquals("a", usableSim("a", listOf("a", "b")))
         assertNull(usableSim("stara", listOf("a", "b")))

@@ -7,31 +7,17 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
-import android.provider.ContactsContract.CommonDataKinds.Event
-import android.provider.ContactsContract.CommonDataKinds.GroupMembership
 import android.provider.ContactsContract.CommonDataKinds.Im
-import android.provider.ContactsContract.CommonDataKinds.Nickname
-import android.provider.ContactsContract.CommonDataKinds.Note
-import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
-import android.provider.ContactsContract.CommonDataKinds.Photo
-import android.provider.ContactsContract.CommonDataKinds.Relation
-import android.provider.ContactsContract.CommonDataKinds.SipAddress
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
-import android.provider.ContactsContract.CommonDataKinds.Website
 import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
-import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.RawContacts
 import com.blacksingularities.opencall.i18n.tr
-import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /** Kontakty z ContactsContract: lista, szczegóły, edycja, ulubione, duplikaty i scalanie. */
@@ -48,12 +34,18 @@ class ContactsRepo(private val context: Context) {
 
     data class CallerId(val name: String?, val photoUri: String?, val contactId: Long?, val lookupKey: String?, val label: String?)
 
-    fun loadAll(order: NameOrder): List<Contact> {
+    /** Identyfikatory wszystkich kontaktów, w kolejności nazw. */
+    fun contactIds(): List<Long> =
+        checkNotNull(cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID), null, null, "${Contacts.SORT_KEY_PRIMARY} COLLATE LOCALIZED ASC"))
+            .use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+
+    fun loadAll(order: NameOrder, starredOnly: Boolean = false): List<Contact> {
+        val only = if (starredOnly) "${Contacts.STARRED}=1" else null
         val numbers = HashMap<Long, MutableList<PhoneNumber>>()
         cr.query(
             Phone.CONTENT_URI,
             arrayOf(Phone.CONTACT_ID, Phone.NUMBER, Phone.TYPE, Phone.LABEL, Phone.IS_SUPER_PRIMARY),
-            null, null, null,
+            only, null, null,
         )?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
@@ -71,7 +63,7 @@ class ContactsRepo(private val context: Context) {
         cr.query(
             Contacts.CONTENT_URI,
             arrayOf(Contacts._ID, Contacts.LOOKUP_KEY, nameCol, Contacts.PHOTO_THUMBNAIL_URI, Contacts.STARRED),
-            null, null, "$sortCol COLLATE LOCALIZED ASC",
+            only, null, "$sortCol COLLATE LOCALIZED ASC",
         )?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
@@ -143,6 +135,30 @@ class ContactsRepo(private val context: Context) {
 
     /** Zapis kontaktu (nowy, zmiana albo przeniesienie do innego konta). Zwraca id kontaktu. */
     fun save(d: ContactDraft): Long? = writer.save(d)
+
+    /** Zapis kontaktu z pliku vCard; [groupIds] zbiera grupy konta między kolejnymi wywołaniami. */
+    fun saveImported(d: ContactDraft, account: AccountRef?, groupIds: MutableMap<String, Long>): Long? =
+        writer.saveImported(d, account, groupIds, photos::shrink)
+
+    /** Nazwy, numery i e-maile z telefonu – do pomijania kontaktów, które już są. */
+    fun importIndex(): ImportIndex {
+        val index = ImportIndex()
+        val names = HashMap<Long, String>()
+        cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID, Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { c ->
+            while (c.moveToNext()) names[c.getLong(0)] = c.getString(1).orEmpty()
+        }
+        fun values(uri: Uri): Map<Long, List<String>> {
+            val out = HashMap<Long, MutableList<String>>()
+            cr.query(uri, arrayOf(Data.CONTACT_ID, Data.DATA1), null, null, null)?.use { c ->
+                while (c.moveToNext()) c.getString(1)?.let { out.getOrPut(c.getLong(0)) { ArrayList() }.add(it) }
+            }
+            return out
+        }
+        val phones = values(Phone.CONTENT_URI)
+        val emails = values(Email.CONTENT_URI)
+        names.forEach { (id, name) -> index.add(name, phones[id].orEmpty(), emails[id].orEmpty()) }
+        return index
+    }
 
     /** Wczytuje zdjęcie do kadrowania: zmniejszone do ~2048 px i obrócone zgodnie z EXIF. */
     fun loadPhotoForCrop(uri: Uri): Bitmap? = photos.loadPhotoForCrop(uri)

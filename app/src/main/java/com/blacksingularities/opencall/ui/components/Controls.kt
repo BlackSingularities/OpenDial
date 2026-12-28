@@ -1,5 +1,6 @@
 package com.blacksingularities.opencall.ui.components
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.animateContentSize
@@ -87,6 +88,7 @@ fun RoundIcon(
     tint: Color? = null,
     onLongPress: (() -> Unit)? = null,
     iconSize: Dp? = null,
+    touchSize: Dp? = null,
     onClick: () -> Unit,
 ) {
     GlassIconButton(
@@ -100,6 +102,7 @@ fun RoundIcon(
         badge = badge,
         onLongPress = onLongPress,
         iconSize = iconSize,
+        touchSize = touchSize,
         onClick = onClick,
     )
 }
@@ -433,7 +436,7 @@ fun DarkDialog(
 
 /** Lista opcji w oknie dialogowym (np. wybór karty SIM, menu wpisu). */
 @Composable
-fun ChoiceDialog(title: String, options: List<Pair<ImageVector, String>>, onDismiss: () -> Unit, subtitle: String? = null, onPick: (Int) -> Unit) {
+fun ChoiceDialog(title: String, options: List<Pair<ImageVector, String>>, onDismiss: () -> Unit, subtitle: String? = null, footer: @Composable (() -> Unit)? = null, onPick: (Int) -> Unit) {
     DarkDialog(title, onDismiss, buttons = { PillButton(tr("Anuluj"), primary = false, onClick = onDismiss) }) {
         if (subtitle != null) Text(subtitle, color = Palette.TextDim, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         // Zwykła lista, bez tła i ramki wokół pozycji.
@@ -442,6 +445,7 @@ fun ChoiceDialog(title: String, options: List<Pair<ImageVector, String>>, onDism
                 ActionRow(icon, label) { onPick(i) }
             }
         }
+        footer?.invoke()
     }
 }
 
@@ -503,12 +507,13 @@ fun DarkField(
 
 /** Zakładka-chip. */
 @Composable
-fun TabChip(icon: ImageVector?, label: String, selected: Boolean, modifier: Modifier = Modifier, count: Int? = null, compact: Boolean = false, onClick: () -> Unit) {
+fun TabChip(icon: ImageVector?, label: String, selected: Boolean, modifier: Modifier = Modifier, count: Int? = null, compact: Boolean = false, touchHeight: Dp = 0.dp, onClick: () -> Unit) {
     // Kompaktowy chip pokazuje samą ikonę; nazwa wysuwa się tylko przy wybranym.
     val showLabel = !compact || selected || icon == null
+    // Dotyk działa na całej wysokości [touchHeight], choć sam chip jest niższy.
+    Box(modifier.reactive(label, onClick = onClick).heightIn(min = touchHeight), contentAlignment = Alignment.Center) {
     Row(
-        modifier
-            .reactive(label, onClick = onClick)
+        Modifier
             .glass(BlockShape, active = selected)
             .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             .padding(horizontal = if (showLabel) 11.dp else 9.dp, vertical = 6.dp),
@@ -524,11 +529,12 @@ fun TabChip(icon: ImageVector?, label: String, selected: Boolean, modifier: Modi
             Text(
                 count.toString(),
                 color = Palette.Fg,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Black,
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.Record).padding(horizontal = 5.dp),
             )
         }
+    }
     }
 }
 

@@ -27,7 +27,7 @@ object AiPrompt {
             "fr" -> "Vous parlez à un assistant IA."
             else -> "You are speaking with an AI assistant."
         }
-        if (!a.record) return ai
+        if (!a.recording) return ai
         val rec = when (a.language) {
             "pl" -> "Rozmowa jest nagrywana."
             "de" -> "Das Gespräch wird aufgezeichnet."
@@ -44,7 +44,7 @@ object AiPrompt {
         val custom = a.greeting.trim()
         if (custom.isNotEmpty()) {
             val says = Regex("""\b(AI|KI|IA|ШІ)\b""").containsMatchIn(custom)
-            return if (says && !a.record) custom else "$custom ${disclosure(a)}"
+            return if (says && !a.recording) custom else "$custom ${disclosure(a)}"
         }
         val owner = a.ownerName.trim()
         val base = when (a.language) {
@@ -125,6 +125,6 @@ object AiPrompt {
     fun fingerprint(a: AiScreening): String =
         listOf(
             a.provider.name, a.agentId, a.ownNumber, a.language, a.model, a.voice,
-            a.maxSeconds.toString(), a.record.toString(), greeting(a), system(a),
+            a.maxSeconds.toString(), a.recording.toString(), greeting(a), system(a),
         ).joinToString("\u0000").hashCode().toString()
 }

@@ -1,5 +1,6 @@
 package com.blacksingularities.opencall.ui.screens
 
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -36,11 +37,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMade
@@ -86,12 +85,10 @@ import com.blacksingularities.opencall.ui.AppViewModel
 import com.blacksingularities.opencall.ui.Avatar
 import com.blacksingularities.opencall.ui.Format
 import com.blacksingularities.opencall.ui.Route
-import com.blacksingularities.opencall.ui.components.ChipRow
 import com.blacksingularities.opencall.ui.components.DarkDialog
 import com.blacksingularities.opencall.ui.components.EmptyState
 import com.blacksingularities.opencall.ui.components.PillButton
 import com.blacksingularities.opencall.ui.components.RoundIcon
-import com.blacksingularities.opencall.ui.components.TabChip
 import com.blacksingularities.opencall.ui.theme.Palette
 import com.blacksingularities.opencall.ui.theme.reactive
 
@@ -315,7 +312,15 @@ private fun CallRow(vm: AppViewModel, g: CallGroup, expanded: Boolean, onTap: ()
                         )
                     }
                 }
+                    if (!e.hidden) vm.notesFor(listOf(e.number)).take(2).forEach { n ->
+                        Row(Modifier.fillMaxWidth().reactive(tr("Edytuj notatkę"), pressScale = 0.98f) { vm.noteEdit = e.number to n }.padding(vertical = 3.dp)) {
+                            Icon(Icons.Rounded.EditNote, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(n.text, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
+                if (g.entries.any { VoicemailPlayer.playingId == it.id }) VoicemailControls()
                 // Przyciski na całą szerokość karty, także pod awatarem.
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     g.entries.firstOrNull { it.voicemailUri != null }?.let { v ->
@@ -412,7 +417,7 @@ private fun CallTile(vm: AppViewModel, g: CallGroup, columns: Int, onTap: () -> 
         )
         Text(
             Format.relative(e.date),
-            fontSize = if (small) 10.sp else 12.sp,
+            fontSize = if (small) 11.sp else 12.sp,
             color = Palette.TextDim,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -463,6 +468,8 @@ private fun CallMenu(vm: AppViewModel, g: CallGroup, onDismiss: () -> Unit) {
                         vm.openKeypad()
                     }
                 }
+                CallbackRow(vm, e.number, onDone = onDismiss)
+                com.blacksingularities.opencall.ui.components.ActionRow(Icons.Rounded.EditNote, tr("Dodaj notatkę")) { go { vm.noteEdit = e.number to null } }
                 if (!inContacts) com.blacksingularities.opencall.ui.components.ActionRow(Icons.Rounded.PersonAdd, tr("Dodaj do kontaktów")) { go { vm.newContact(e.number) } }
                 com.blacksingularities.opencall.ui.components.ActionRow(Icons.Rounded.Block, if (blocked) tr("Odblokuj numer") else tr("Zablokuj numer"), danger = !blocked) {
                     go { if (blocked) vm.unblock(e.number) else vm.block(e.number) }

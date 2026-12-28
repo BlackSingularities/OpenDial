@@ -1,5 +1,18 @@
 # Zmiany
 
+## 1.2.0
+
+- **Pełna kopia zapasowa**: kontakty ze zdjęciami i grupami, ustawienia, blokady i notatki w jednym pliku `.zip`. Kopia może się zapisywać sama co tydzień do wybranego folderu.
+- **Notatki do rozmów**: w historii, w kontakcie i w trakcie połączenia.
+- **„Oddzwoń później”**: powiadomienie za 15 minut, godzinę, 3 godziny albo jutro o 9:00.
+- **Połączenia**: pytanie przed wysłaniem dalszych cyfr po `;`, zapamiętanie karty SIM w oknie wyboru, poprawione „Zakończ i odbierz” i licznik po rozłączeniu. Kody typu `*112#` nie są już traktowane jak numer alarmowy.
+- **Asystent AI**: włączenie przekierowania trzeba potwierdzić, a po zmianie agenta aplikacja prosi o ustawienie go od nowa. Wyniki długich rozmów są sprawdzane do skutku.
+- **Import kontaktów**: bez dubli, bez przerywania na błędnym wpisie, także z plików w innym kodowaniu niż UTF-8. Zachowuje zdjęcia i własne etykiety.
+- **Wybór kontaktu z wyszukiwaniem**, także przy dodawaniu numeru z innej aplikacji do istniejącego kontaktu.
+- **Poczta głosowa**: przewijanie nagrania i wybór głośnika albo słuchawki telefonu.
+- Historia i eksport bez limitu 2000 wpisów, większe pola dotyku w nagłówkach, skróty i widżet odświeżane bez otwierania aplikacji.
+- Aktualizacja jest przed instalacją sprawdzana: rozmiar, wersja i podpis.
+
 ## 1.1.8
 
 - **Android 10 i 11**: poprawiona obsługa połączeń, która na tych wersjach mogła kończyć się błędem aplikacji.

@@ -71,6 +71,8 @@ data class AppSettings(
     val defaultSim: String? = null,
     /** Karta SIM wybrana dla kontaktu: klucz kontaktu (LOOKUP_KEY) → id konta telefonicznego. */
     val contactSim: Map<String, String> = emptyMap(),
+    /** Folder automatycznej kopii (adres drzewa dokumentów); pusty – kopia wyłączona. */
+    val backupFolder: String = "",
     val onboardingDone: Boolean = false,
 ) {
     companion object {
@@ -97,6 +99,14 @@ fun contactColumns(scale: Float): Int = when {
     else -> 2
 }
 
+/** Ustawienia bez wartości przypisanych do poprzedniego telefonu. */
+fun AppSettings.withoutDevice(): AppSettings = copy(
+    defaultSim = null,
+    contactSim = emptyMap(),
+    backupFolder = "",
+    ai = ai.copy(forwardingOn = false, forwardedNumber = ""),
+)
+
 /** Ustawienia w SharedPreferences jako jeden obiekt JSON – odporny na dodawanie nowych pól. */
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("opencall_settings", Context.MODE_PRIVATE)
@@ -108,6 +118,21 @@ class SettingsStore(context: Context) {
 
     fun save(s: AppSettings) {
         prefs.edit().putString("settings", encode(s).toString()).apply()
+    }
+
+    /**
+     * Kopia Androida przenosi ustawienia na nowy telefon razem z identyfikatorami kart SIM, przekierowaniem
+     * i folderem kopii, które tam nie obowiązują. Rozpoznajemy to po identyfikatorze urządzenia.
+     */
+    @android.annotation.SuppressLint("HardwareIds")
+    fun forgetOtherPhone(context: Context) {
+        val device = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: return
+        val saved = prefs.getString("device", null)
+        if (saved == device) return
+        // Wersje do 1.1.8 nie zapisywały urządzenia: zwykła aktualizacja ma inną datę niż instalacja, świeża – tę samą.
+        val restored = saved != null || context.packageManager.getPackageInfo(context.packageName, 0).let { it.firstInstallTime == it.lastUpdateTime }
+        if (restored && prefs.contains("settings")) save(load().withoutDevice())
+        prefs.edit().putString("device", device).apply()
     }
 
     companion object {
@@ -149,6 +174,7 @@ class SettingsStore(context: Context) {
             put("quickReplies", JSONArray(s.quickReplies))
             put("defaultSim", s.defaultSim ?: "")
             put("contactSim", JSONObject().apply { s.contactSim.forEach { (k, v) -> put(k, v) } })
+            put("backupFolder", s.backupFolder)
             put("onboardingDone", s.onboardingDone)
         }
 
@@ -213,6 +239,7 @@ class SettingsStore(context: Context) {
                 quickReplies = list("quickReplies", d.quickReplies).ifEmpty { d.quickReplies },
                 defaultSim = o.optString("defaultSim", "").ifBlank { null },
                 contactSim = contactSim,
+                backupFolder = o.optString("backupFolder", ""),
                 onboardingDone = b("onboardingDone", d.onboardingDone),
             )
         }

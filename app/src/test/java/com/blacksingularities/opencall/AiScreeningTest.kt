@@ -22,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiScreeningTest {
-    private val ready = AiScreening(enabled = true, forwardingOn = true, agentNumber = "+48221112233", ownNumber = "600100200")
+    private val ready = AiScreening(enabled = true, forwardingOn = true, agentNumber = "+48221112233", forwardedNumber = "+48221112233", ownNumber = "600100200")
 
     private fun screen(
         a: AiScreening = ready,
@@ -81,6 +81,30 @@ class AiScreeningTest {
         val silent = ready.copy(handoff = AiHandoff.NO_ANSWER, noAnswerSeconds = 20)
         assertEquals("**61*+48221112233**20#", AiRules.enableCode(silent))
         assertEquals("##61#", AiRules.disableCode(silent))
+    }
+
+    @Test
+    fun changedAgentStopsScreeningUntilForwardedAgain() {
+        val moved = ready.copy(agentNumber = "+48227778899")
+        assertTrue(moved.forwardingStale)
+        assertFalse(screen(a = moved))
+        // Połączenie z obu numerów to nadal agent – odrzucenie zapętliłoby rozmowę.
+        assertTrue(moved.isAgent("22 111 22 33"))
+        assertTrue(moved.isAgent("22 777 88 99"))
+        assertFalse(moved.isAgent("600100200"))
+        assertFalse(AiScreening(agentNumber = "+48227778899").isAgent("+48227778899"))
+    }
+
+    @Test
+    fun forwardingFromOlderVersionPointsAtTheAgent() {
+        val old = AiScreening.encode(ready).apply { remove("forwardedNumber") }
+        assertTrue(AiScreening.decode(old).ready)
+    }
+
+    @Test
+    fun recordingIsAnnouncedOnlyWhereItHappens() {
+        assertFalse(AiPrompt.greeting(AiScreening(record = true, provider = AiProvider.RETELL)).contains("nagrywana"))
+        assertEquals("*#67#", AiRules.statusCode(ready))
     }
 
     @Test

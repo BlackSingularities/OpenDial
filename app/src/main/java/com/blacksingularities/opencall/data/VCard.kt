@@ -5,17 +5,20 @@ package com.blacksingularities.opencall.data
  * (QUOTED-PRINTABLE, zawijane linie, CHARSET). Bez Androida – testowane jednostkowo.
  */
 object VCard {
-    fun write(d: ContactDraft): String = buildString {
+    /**
+     * Jeden kontakt. [backup] dopisuje to, co ma sens tylko w kopii właściciela: grupy, gwiazdkę, dzwonek
+     * i pocztę głosową – kontakt wysłany komuś innemu ich nie zdradza.
+     */
+    fun write(d: ContactDraft, backup: Boolean = false): String = buildString {
         fun line(s: String) {
             // Linie dłuższe niż 75 znaków są zawijane (RFC 6350 §3.2).
-            var rest = s
-            var first = true
-            while (rest.length > 75) {
-                append(if (first) "" else " ").append(rest.take(75)).append("\r\n")
-                rest = rest.drop(75)
-                first = false
-            }
-            append(if (first) "" else " ").append(rest).append("\r\n")
+            var at = 0
+            do {
+                val end = minOf(at + 75, s.length)
+                if (at > 0) append(' ')
+                append(s, at, end).append("\r\n")
+                at = end
+            } while (at < s.length)
         }
         line("BEGIN:VCARD")
         line("VERSION:3.0")
@@ -30,15 +33,15 @@ object VCard {
         }
         if (d.title.isNotBlank()) line("TITLE:" + esc(d.title))
         if (d.jobDescription.isNotBlank()) line("ROLE:" + esc(d.jobDescription))
-        d.phones.filter { it.value.isNotBlank() }.forEach { line("TEL;TYPE=${phoneType(it.type)}${pref(it)}:" + it.value.trim()) }
-        d.emails.filter { it.value.isNotBlank() }.forEach { line("EMAIL;TYPE=${emailType(it.type)}${pref(it)}:" + esc(it.value.trim())) }
+        d.phones.filter { it.value.isNotBlank() }.forEach { line("TEL;TYPE=${phoneType(it.type)}${pref(it)}${exactPhone(it.type)}${label(it)}:" + it.value.trim()) }
+        d.emails.filter { it.value.isNotBlank() }.forEach { line("EMAIL;TYPE=${emailType(it.type)}${pref(it)}${if (it.type == 4) ";X-ANDROID-TYPE=4" else ""}${label(it)}:" + esc(it.value.trim())) }
         d.addresses.filter { !it.isBlank }.forEach { a ->
             val type = when (a.type) {
                 1 -> "HOME"
                 2 -> "WORK"
                 else -> "OTHER"
             }
-            line("ADR;TYPE=$type:;;" + listOf(a.street, a.city, a.region, a.postcode, a.country).joinToString(";") { esc(it.trim()) })
+            line("ADR;TYPE=$type${label(a.type, a.label)}:" + listOf(a.pobox, "", a.street, a.city, a.region, a.postcode, a.country).joinToString(";") { esc(it.trim()) })
         }
         d.websites.filter { it.value.isNotBlank() }.forEach { w ->
             val type = when (w.type) {
@@ -65,15 +68,29 @@ object VCard {
         }
         d.sip.filter { it.value.isNotBlank() }.forEach { line("IMPP;X-SERVICE-TYPE=SIP:sip:" + esc(it.value.trim().removePrefix("sip:"))) }
         if (d.note.isNotBlank()) line("NOTE:" + esc(d.note))
+        d.photo?.let { line("PHOTO;ENCODING=b;TYPE=${imageType(it)}:" + java.util.Base64.getEncoder().encodeToString(it)) }
+        if (backup) {
+            if (d.groupNames.isNotEmpty()) line("CATEGORIES:" + d.groupNames.joinToString(",") { esc(it) })
+            if (d.starred) line("X-OPENDIAL-STARRED:1")
+            d.ringtone?.takeIf { it.isNotBlank() }?.let { line("X-OPENDIAL-RINGTONE:" + esc(it)) }
+            if (d.sendToVoicemail) line("X-OPENDIAL-VOICEMAIL:1")
+        }
         line("END:VCARD")
     }
 
     private fun pref(f: DraftField) = if (f.primary) ",PREF" else ""
 
     /** Własna etykieta pola (rodzaj CUSTOM) jako parametr X-LABEL. */
-    private fun label(f: DraftField) = if (f.type == ContactKinds.CUSTOM && !f.label.isNullOrBlank()) ";X-LABEL=" + escParam(f.label) else ""
+    private fun label(f: DraftField) = label(f.type, f.label)
 
-    private fun escParam(s: String) = "\"" + s.replace("\"", "'") + "\""
+    private fun label(type: Int, label: String?) = if (type == ContactKinds.CUSTOM && !label.isNullOrBlank()) ";X-LABEL=" + escParam(label) else ""
+
+    private fun escParam(s: String) = "\"" + s.replace("\"", "'").replace("\n", " ") + "\""
+
+    /** Rodzaje numeru bez odpowiednika w vCard (np. główny, komórka służbowa) zapisane dokładnie. */
+    private fun exactPhone(type: Int) = if (type in 8..20) ";X-ANDROID-TYPE=$type" else ""
+
+    private fun imageType(b: ByteArray) = if (b.size > 3 && b[0] == 0x89.toByte() && b[1] == 0x50.toByte()) "PNG" else "JPEG"
 
     // Relation.TYPE_* → typy RELATED z RFC 6350.
     private fun relatedType(t: Int) = when (t) {
@@ -109,19 +126,48 @@ object VCard {
         else -> 0
     }
 
-    fun writeAll(list: List<ContactDraft>): String = list.joinToString("") { write(it) }
+    /** Rodzaj z pliku: własna etykieta, dokładny rodzaj Androida albo [fallback] z parametrów TYPE. */
+    private fun fieldOf(value: String, types: List<String>, rawParams: List<String>, primary: Boolean, fallback: Int): DraftField {
+        val label = xLabel(rawParams)
+        return DraftField(value, if (label != null) ContactKinds.CUSTOM else androidType(types) ?: fallback, label, primary)
+    }
 
-    fun parse(text: String): List<ContactDraft> {
-        val out = ArrayList<ContactDraft>()
+    /** Etykieta Apple i Google („item1.X-ABLabel”) dla ostatnio dodanego pola z tym samym przedrostkiem. */
+    private fun relabel(c: ContactDraft, kind: String, raw: String): ContactDraft {
+        val label = raw.removePrefix("_\$!<").removeSuffix(">!\$_").trim()
+        if (label.isEmpty()) return c
+        fun last(list: List<DraftField>) = if (list.isEmpty()) list else list.dropLast(1) + list.last().copy(type = ContactKinds.CUSTOM, label = label)
+        return when (kind) {
+            "TEL" -> c.copy(phones = last(c.phones))
+            "EMAIL" -> c.copy(emails = last(c.emails))
+            "URL" -> if (label.equals("HomePage", true)) c else c.copy(websites = last(c.websites))
+            "ADR" -> if (c.addresses.isEmpty()) c else c.copy(addresses = c.addresses.dropLast(1) + c.addresses.last().copy(type = ContactKinds.CUSTOM, label = label))
+            else -> c
+        }
+    }
+
+    fun parse(text: String): List<ContactDraft> = ArrayList<ContactDraft>().also { out -> parse(text.reader()) { out.add(it) } }
+
+    /** Czyta kontakty po kolei – plik ze zdjęciami bywa za duży, żeby trzymać go w pamięci w całości. */
+    fun parse(input: java.io.Reader, onContact: (ContactDraft) -> Unit) {
         var cur: ContactDraft? = null
         var fn = ""
-        for (raw in unfold(text)) {
+        var lastPrefix = ""
+        var lastKind = ""
+        for (raw in unfold(input.buffered())) {
             val colon = findColon(raw)
             if (colon < 0) continue
-            val head = raw.substring(0, colon)
+            val head = raw.substring(0, colon).removePrefix("\uFEFF")
             var value = raw.substring(colon + 1)
-            val parts = head.split(';')
+            val parts = splitParams(head)
             val name = parts[0].substringAfter('.').uppercase()
+            val prefix = parts[0].substringBefore('.', "")
+            if (name == "X-ABLABEL") {
+                if (prefix.isNotEmpty() && prefix == lastPrefix) cur = cur?.let { relabel(it, lastKind, unesc(value)) }
+                continue
+            }
+            lastPrefix = prefix
+            lastKind = name
             val params = parts.drop(1).map { it.uppercase() }
             if (params.any { it == "ENCODING=QUOTED-PRINTABLE" || it == "QUOTED-PRINTABLE" }) {
                 val charset = params.firstOrNull { it.startsWith("CHARSET=") }?.substringAfter('=') ?: "UTF-8"
@@ -136,8 +182,10 @@ object VCard {
                 }
                 "END" -> if (value.equals("VCARD", true)) {
                     cur?.let { c ->
-                        val withName = if (c.displayName.isBlank() && fn.isNotBlank()) c.copy(given = fn) else c
-                        if (!withName.isEmpty) out.add(withName)
+                        // FN jest obowiązkowe, więc bez nazwy zapisuje się tam firmę albo numer – to nie jest imię.
+                        val stand = fn == c.organization || c.phones.any { it.value == fn.trim() }
+                        val withName = if (c.displayName.isBlank() && fn.isNotBlank() && !stand) c.copy(given = fn) else c
+                        if (!withName.isEmpty) onContact(withName)
                     }
                     cur = null
                 }
@@ -162,18 +210,21 @@ object VCard {
                 }
                 "TITLE" -> cur = cur?.copy(title = unesc(value))
                 "ROLE" -> cur = cur?.copy(jobDescription = unesc(value))
-                "TEL" -> cur = cur?.let { c -> c.copy(phones = c.phones + DraftField(value.removePrefix("tel:").trim(), phoneTypeOf(types), primary = "PREF" in types)) }
-                "EMAIL" -> cur = cur?.let { c -> c.copy(emails = c.emails + DraftField(unesc(value).trim(), emailTypeOf(types), primary = "PREF" in types)) }
+                "TEL" -> cur = cur?.let { c -> c.copy(phones = c.phones + fieldOf(value.removePrefix("tel:").trim(), types, rawParams, "PREF" in types, phoneTypeOf(types))) }
+                "EMAIL" -> cur = cur?.let { c -> c.copy(emails = c.emails + fieldOf(unesc(value).trim(), types, rawParams, "PREF" in types, emailTypeOf(types))) }
                 "ADR" -> cur = cur?.let { c ->
                     val a = splitEsc(value, ';')
-                    val street = listOf(a.getOrElse(0) { "" }, a.getOrElse(1) { "" }, a.getOrElse(2) { "" }).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+                    val street = listOf(a.getOrElse(1) { "" }, a.getOrElse(2) { "" }).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
                     val p = PostalField(
                         street = street,
                         city = a.getOrElse(3) { "" }.trim(),
                         region = a.getOrElse(4) { "" }.trim(),
                         postcode = a.getOrElse(5) { "" }.trim(),
                         country = a.getOrElse(6) { "" }.trim(),
+                        pobox = a.getOrElse(0) { "" }.trim(),
+                        label = xLabel(rawParams),
                         type = when {
+                            xLabel(rawParams) != null -> ContactKinds.CUSTOM
                             "WORK" in types -> 2
                             "OTHER" in types -> 3
                             else -> 1
@@ -230,8 +281,43 @@ object VCard {
                         c.copy(ims = c.ims + DraftField(unesc(value).trim(), protocol, custom))
                     }
                 "NOTE" -> cur = cur?.copy(note = unesc(value))
+                "PHOTO" -> photoOf(value, types)?.let { p -> cur = cur?.copy(photo = p, photoChanged = true) }
+                "CATEGORIES" -> cur = cur?.let { c ->
+                    c.copy(groupNames = (c.groupNames + splitEsc(value, ',').map { it.trim() }.filter { it.isNotEmpty() && !it.equals("myContacts", true) }).distinct())
+                }
+                "X-OPENDIAL-STARRED" -> cur = cur?.copy(starred = value.trim() == "1")
+                "X-OPENDIAL-RINGTONE" -> cur = cur?.copy(ringtone = unesc(value).trim().ifEmpty { null })
+                "X-OPENDIAL-VOICEMAIL" -> cur = cur?.copy(sendToVoicemail = value.trim() == "1")
             }
         }
+    }
+
+    /** Zdjęcie zapisane w pliku (base64 albo „data:”); odnośników do sieci nie pobieramy. */
+    private fun photoOf(value: String, types: List<String>): ByteArray? {
+        val data = when {
+            value.startsWith("data:", true) -> value.substringAfter("base64,", "")
+            types.any { it == "ENCODING=B" || it == "ENCODING=BASE64" || it == "BASE64" } -> value
+            else -> ""
+        }
+        if (data.isBlank()) return null
+        return runCatching { java.util.Base64.getMimeDecoder().decode(data.trim()) }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Dzieli nagłówek po średnikach poza cudzysłowem (etykieta może zawierać średnik). */
+    private fun splitParams(head: String): List<String> {
+        val out = ArrayList<String>()
+        val cur = StringBuilder()
+        var quoted = false
+        for (c in head) {
+            if (c == '"') quoted = !quoted
+            if (c == ';' && !quoted) {
+                out.add(cur.toString())
+                cur.clear()
+            } else {
+                cur.append(c)
+            }
+        }
+        out.add(cur.toString())
         return out
     }
 
@@ -270,7 +356,24 @@ object VCard {
 
     private fun esc(s: String) = s.replace("\\", "\\\\").replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
 
-    private fun unesc(s: String) = s.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+    /** Jeden przebieg: „\\n” to ukośnik i litera n (jak w „C:\nowy”), a nie koniec wiersza. */
+    private fun unesc(s: String): String {
+        if ('\\' !in s) return s
+        val out = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            val next = if (c == '\\') s.getOrNull(i + 1) else null
+            when (next) {
+                null -> out.append(c)
+                'n', 'N' -> out.append('\n')
+                ',', ';', ':', '\\' -> out.append(next)
+                else -> out.append(c).append(next)
+            }
+            i += if (next == null) 1 else 2
+        }
+        return out.toString()
+    }
 
     private fun splitEsc(s: String, sep: Char): List<String> {
         val out = ArrayList<String>()
@@ -306,19 +409,23 @@ object VCard {
     }
 
     /** Łączy linie zawinięte (spacja/tab na początku) i miękkie podziały QUOTED-PRINTABLE („=” na końcu). */
-    private fun unfold(text: String): List<String> {
-        val lines = text.replace("\r\n", "\n").replace('\r', '\n').split('\n')
-        val out = ArrayList<String>()
-        for (l in lines) {
-            if ((l.startsWith(" ") || l.startsWith("\t")) && out.isNotEmpty()) {
-                out[out.size - 1] = out.last() + l.substring(1)
-            } else if (out.isNotEmpty() && out.last().endsWith("=") && out.last().uppercase().contains("QUOTED-PRINTABLE")) {
-                out[out.size - 1] = out.last().dropLast(1) + l
+    private fun unfold(input: java.io.BufferedReader): Sequence<String> = sequence {
+        val cur = StringBuilder()
+        var qp = false
+        for (l in input.lineSequence()) {
+            if (cur.isNotEmpty() && (l.startsWith(" ") || l.startsWith("\t"))) {
+                cur.append(l, 1, l.length)
+            } else if (qp && cur.endsWith("=")) {
+                cur.setLength(cur.length - 1)
+                cur.append(l)
             } else if (l.isNotBlank()) {
-                out.add(l)
+                if (cur.isNotEmpty()) yield(cur.toString())
+                cur.setLength(0)
+                cur.append(l)
+                qp = l.contains("QUOTED-PRINTABLE", ignoreCase = true)
             }
         }
-        return out
+        if (cur.isNotEmpty()) yield(cur.toString())
     }
 
     private fun decodeQp(s: String, charset: String): String {

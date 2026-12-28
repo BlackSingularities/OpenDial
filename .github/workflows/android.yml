@@ -51,16 +51,19 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
-      # Bez sekretu APK podpisuje się kluczem debug – nadal się instaluje, ale aktualizacja
-      # „na wierzch” wymaga tego samego klucza, więc wydania produkcyjne potrzebują sekretu.
+      # Bez sekretu Gradle podpisałby APK kluczem debug, a takiego pliku nie da się zainstalować
+      # jako aktualizacji – dlatego wydanie bez klucza jest przerywane.
       - name: Klucz podpisu
-        if: env.KEYSTORE_B64 != ''
         run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Brak sekretu SIGNING_KEYSTORE_BASE64 – wydanie przerwane."
+            exit 1
+          fi
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
           echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
-      - name: Testy jednostkowe
-        run: gradle :app:testDebugUnitTest --stacktrace
+      - name: Testy jednostkowe i lint
+        run: gradle :app:testDebugUnitTest :app:lintDebug --stacktrace
 
       - name: Budowanie APK
         env:

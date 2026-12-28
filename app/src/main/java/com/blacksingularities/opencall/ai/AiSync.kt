@@ -89,13 +89,15 @@ class AiPollJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         scope.launch {
+            var more = true
             val deadline = System.currentTimeMillis() + 9 * 60_000L
             while (isActive && System.currentTimeMillis() < deadline) {
-                val more = runCatching { AiSync.run(this@AiPollJob) }.getOrDefault(true)
+                more = runCatching { AiSync.run(this@AiPollJob) }.getOrDefault(true)
                 if (!more) break
                 delay(4_000)
             }
-            jobFinished(params, false)
+            // Długa rozmowa albo brak sieci: system uruchomi zadanie ponownie, aż wpisy się rozliczą.
+            if (isActive) jobFinished(params, more)
         }
         return true
     }

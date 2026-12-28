@@ -294,6 +294,8 @@ fun GlassIconButton(
     onLongPress: (() -> Unit)? = null,
     state: String? = null,
     iconSize: Dp? = null,
+    /** Obszar dotyku większy niż widoczny przycisk (małe przyciski w nagłówku). */
+    touchSize: Dp? = null,
     onClick: () -> Unit,
 ) {
     val iconTint by animateColorAsState(tint ?: if (active) Palette.Ink else Palette.Fg, tween(200), label = "iconTint")
@@ -301,8 +303,11 @@ fun GlassIconButton(
     Box(
         modifier
             .reactive(label, enabled, onLongPress, onClick = onClick)
-            .then(if (state != null) Modifier.semantics { stateDescription = state } else Modifier),
+            .then(if (state != null) Modifier.semantics { stateDescription = state } else Modifier)
+            .then(if (touchSize != null) Modifier.size(touchSize) else Modifier),
+        contentAlignment = Alignment.Center,
     ) {
+        Box {
         Box(
             Modifier
                 .size(size)
@@ -321,7 +326,7 @@ fun GlassIconButton(
             Text(
                 badge,
                 color = Color.White,
-                fontSize = 9.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Black,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -329,6 +334,7 @@ fun GlassIconButton(
                     .background(Palette.Record, RoundedCornerShape(50))
                     .padding(horizontal = 5.dp, vertical = 1.dp),
             )
+        }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.blacksingularities.opencall.data
 
+import com.blacksingularities.opencall.i18n.tr
 import android.content.ContentValues
 import android.content.Context
 import android.provider.CallLog.Calls
@@ -9,7 +10,7 @@ import java.util.Calendar
 class CallLogRepo(private val context: Context) {
     private val cr get() = context.contentResolver
 
-    fun load(limit: Int = 2000, number: String? = null): List<CallEntry> {
+    fun load(limit: Int = Int.MAX_VALUE, number: String? = null): List<CallEntry> {
         val out = ArrayList<CallEntry>()
         val projection = arrayOf(
             Calls._ID, Calls.NUMBER, Calls.CACHED_NAME, Calls.CACHED_PHOTO_URI, Calls.TYPE, Calls.DATE, Calls.DURATION,
@@ -78,8 +79,8 @@ class CallLogRepo(private val context: Context) {
     companion object {
         /** Eksport rejestru do CSV: średnik i BOM, żeby Excel otwierał plik bez kreatora importu. */
         fun toCsv(entries: List<CallEntry>, kindLabel: (CallKind) -> String, dateFormat: (Long) -> String): String = buildString {
-            append('﻿')
-            append("Data;Numer;Nazwa;Rodzaj;Czas (s);Lokalizacja\r\n")
+            append('\uFEFF')
+            append(listOf(tr("Data"), tr("Numer"), tr("Nazwa"), tr("Rodzaj"), tr("Czas (s)"), tr("Lokalizacja")).joinToString(";")).append("\r\n")
             fun q(s: String?) = "\"" + (s ?: "").replace("\"", "\"\"") + "\""
             for (e in entries) {
                 append(q(dateFormat(e.date))).append(';')

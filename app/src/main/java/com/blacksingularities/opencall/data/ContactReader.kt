@@ -2,15 +2,7 @@
 
 package com.blacksingularities.opencall.data
 
-import android.content.ContentProviderOperation
 import android.content.ContentUris
-import android.content.ContentValues
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
-import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Event
@@ -20,7 +12,6 @@ import android.provider.ContactsContract.CommonDataKinds.Nickname
 import android.provider.ContactsContract.CommonDataKinds.Note
 import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
-import android.provider.ContactsContract.CommonDataKinds.Photo
 import android.provider.ContactsContract.CommonDataKinds.Relation
 import android.provider.ContactsContract.CommonDataKinds.SipAddress
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
@@ -31,8 +22,6 @@ import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.RawContacts
 import com.blacksingularities.opencall.i18n.tr
-import java.io.ByteArrayOutputStream
-import java.util.concurrent.ConcurrentHashMap
 
 /** Grupy systemowe pomijane w formularzu: „Moje kontakty” (dodawane automatycznie) i „Oznaczone gwiazdką”. */
 private val HIDDEN_SYSTEM_GROUPS = setOf("Contacts", "Starred")
@@ -48,7 +37,8 @@ internal fun android.database.Cursor.str(i: Int): String = getString(i)?.trim().
 /** Adres z wiersza StructuredPostal (kolumny jak w [dataProjection]). */
 internal fun android.database.Cursor.postal(): PostalField {
     val p = PostalField(
-        street = str(4).let { s -> listOf(s, str(5).let { if (it.isNotEmpty()) tr("skr. poczt. {0}", it) else "" }).filter { it.isNotEmpty() }.joinToString("\n") },
+        street = str(4),
+        pobox = str(5),
         postcode = str(9),
         city = str(7),
         region = str(8),
@@ -121,6 +111,16 @@ internal class ContactReader(private val repo: ContactsRepo) {
                     if (!p.isBlank && addresses.none { it.value.equals(p.formatted, true) }) addresses.add(LabeledValue(p.formatted, p.type, p.label))
                     continue
                 }
+                if (mime == Organization.CONTENT_ITEM_TYPE) {
+                    // Stanowisko lub dział bez nazwy firmy też jest informacją o pracy.
+                    if (listOfNotNull(org, title, department, jobDescription).isEmpty()) {
+                        org = c.str(1).ifEmpty { null }
+                        title = c.str(4).ifEmpty { null }
+                        department = c.str(5).ifEmpty { null }
+                        jobDescription = c.str(6).ifEmpty { null }
+                    }
+                    continue
+                }
                 val v = c.getString(1)?.trim()?.takeIf { it.isNotBlank() } ?: continue
                 val type = c.getInt(2)
                 val label = c.getString(3)
@@ -129,12 +129,6 @@ internal class ContactReader(private val repo: ContactsRepo) {
                     Phone.CONTENT_ITEM_TYPE -> if (phones.none { PhoneText.sameNumber(it.number, v) }) phones.add(PhoneNumber(v, type, label, primary))
                     Email.CONTENT_ITEM_TYPE -> if (emails.none { it.value.equals(v, true) }) emails.add(LabeledValue(v, type, label, primary))
                     Website.CONTENT_ITEM_TYPE -> if (websites.none { it.value == v }) websites.add(LabeledValue(v, type, label))
-                    Organization.CONTENT_ITEM_TYPE -> if (org == null) {
-                        org = v
-                        title = c.getString(4)?.takeIf { it.isNotBlank() }
-                        department = c.getString(5)?.takeIf { it.isNotBlank() }
-                        jobDescription = c.getString(6)?.takeIf { it.isNotBlank() }
-                    }
                     Nickname.CONTENT_ITEM_TYPE -> if (nick == null) nick = v
                     Note.CONTENT_ITEM_TYPE -> if (note == null) note = v
                     Event.CONTENT_ITEM_TYPE -> if (type == Event.TYPE_BIRTHDAY) {

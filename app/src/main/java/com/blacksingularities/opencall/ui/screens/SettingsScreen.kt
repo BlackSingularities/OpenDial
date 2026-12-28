@@ -58,7 +58,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -297,7 +296,7 @@ fun SettingsScreen(vm: AppViewModel, onRequestRole: () -> Unit) {
         Column(Modifier.padding(horizontal = 6.dp)) {
             Text("OpenDial ${BuildConfig.VERSION_NAME}", color = Palette.TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            Text(tr("Bez reklam, bez śledzenia, bez kont. Dane zostają w telefonie – aplikacja łączy się z internetem tylko po aktualizacje i z platformą asystenta AI, jeśli go włączysz."), color = Palette.TextDim, fontSize = 11.sp, lineHeight = 15.sp)
+            Text(tr("Bez reklam, bez śledzenia, bez kont. Kontakty i historia zostają w telefonie. Aplikacja łączy się z redzikowski.com po aktualizacje i gdy sam wyślesz zgłoszenie lub raport awarii, a z platformą asystenta AI – tylko jeśli go włączysz."), color = Palette.TextDim, fontSize = 11.sp, lineHeight = 15.sp)
         }
         Spacer(Modifier.height(16.dp))
     }

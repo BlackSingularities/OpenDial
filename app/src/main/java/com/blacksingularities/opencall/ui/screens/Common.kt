@@ -1,5 +1,6 @@
 package com.blacksingularities.opencall.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
@@ -75,21 +75,25 @@ import com.blacksingularities.opencall.ui.theme.reactive
 internal val HeaderButtonSize = 30.dp
 internal val HeaderIconSize = 18.dp
 
+/** Obszar dotyku przycisków i zakładek nagłówka; wokół widocznego przycisku zostaje [HeaderInset]. */
+internal val HeaderTouchSize = 48.dp
+internal val HeaderInset = (HeaderTouchSize - HeaderButtonSize) / 2
+
 /**
  * Nagłówek zakładki bez tytułu: tylko akcje i ustawienia przy prawej krawędzi (z plakietką,
  * gdy czeka aktualizacja). Nazwę zakładki widać na dolnym pasku, więc nie zajmuje tu miejsca.
  */
 @Composable
 fun TabHeader(vm: AppViewModel, leading: (@Composable () -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
-    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp - HeaderInset)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             Box(Modifier.weight(1f)) { leading?.invoke() }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 actions()
                 MoreMenu(vm)
             }
         }
-        UpdateBanner(vm, Modifier.padding(top = 10.dp, end = 6.dp))
+        UpdateBanner(vm, Modifier.padding(top = 4.dp, end = 6.dp + HeaderInset))
     }
 }
 
@@ -115,18 +119,22 @@ fun SearchHeader(
     }
     BackHandler(enabled = searching, onBack = close)
     val p by animateFloatAsState(if (searching) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "searchGrow")
-    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp - HeaderInset)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BoxWithConstraints(Modifier.weight(1f).heightIn(min = HeaderTouchSize), contentAlignment = Alignment.CenterEnd) {
                 if (p < 1f) {
-                    Box(Modifier.fillMaxWidth().padding(end = HeaderButtonSize + 8.dp).graphicsLayer { alpha = 1f - p }) { leading() }
+                    Box(Modifier.fillMaxWidth().padding(end = HeaderTouchSize).graphicsLayer { alpha = 1f - p }) { leading() }
                 }
-                SearchPill(searching, p, query, onQuery, hint, { onSearching(true) }, close, Modifier.width(lerp(HeaderButtonSize, maxWidth, p)))
+                if (p == 0f && !searching) {
+                    RoundIcon(Icons.Rounded.Search, tr("Szukaj"), size = HeaderButtonSize, iconSize = HeaderIconSize, touchSize = HeaderTouchSize) { onSearching(true) }
+                } else {
+                    SearchPill(searching, p, query, onQuery, hint, { onSearching(true) }, close, Modifier.padding(end = lerp(HeaderInset, 0.dp, p)).width(lerp(HeaderButtonSize, maxWidth, p)))
+                }
             }
             actions()
             MoreMenu(vm)
         }
-        UpdateBanner(vm, Modifier.padding(top = 10.dp, end = 6.dp))
+        UpdateBanner(vm, Modifier.padding(top = 4.dp, end = 6.dp + HeaderInset))
     }
 }
 
@@ -254,7 +262,7 @@ fun ListHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text.uppercase(),
         color = Palette.Amber,
-        fontSize = 10.sp,
+        fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 1.2.sp,
         modifier = modifier.padding(start = 20.dp, top = 12.dp, bottom = 2.dp),
@@ -267,7 +275,7 @@ fun ListHeader(text: String, modifier: Modifier = Modifier) {
 fun MoreMenu(vm: AppViewModel) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     Box {
-        RoundIcon(androidx.compose.material.icons.Icons.Rounded.MoreVert, tr("Więcej"), badge = if (vm.updatePending) "1" else null, size = HeaderButtonSize, iconSize = HeaderIconSize) { open = true }
+        RoundIcon(androidx.compose.material.icons.Icons.Rounded.MoreVert, tr("Więcej"), badge = if (vm.updatePending) "1" else null, size = HeaderButtonSize, iconSize = HeaderIconSize, touchSize = HeaderTouchSize) { open = true }
         androidx.compose.material3.DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
@@ -365,6 +373,7 @@ fun NavChips(vm: AppViewModel) {
                 },
                 count = badge,
                 compact = true,
+                touchHeight = HeaderTouchSize,
             ) { vm.goPage(page) }
         }
     }

@@ -1,5 +1,7 @@
 package com.blacksingularities.opencall.update
 
+import android.content.pm.PackageManager
+import java.security.MessageDigest
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -104,6 +106,7 @@ object UpdateManager {
         try {
             if (conn.responseCode !in 200..299) error(tr("Pobieranie nie powiodło się ({0})", conn.responseCode))
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes
+            val sha = MessageDigest.getInstance("SHA-256")
             conn.inputStream.use { input ->
                 part.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
@@ -114,6 +117,7 @@ object UpdateManager {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        sha.update(buf, 0, n)
                         read += n
                         if (total > 0 && read - lastReport > 128 * 1024) {
                             lastReport = read
@@ -122,12 +126,35 @@ object UpdateManager {
                     }
                 }
             }
+            val hash = sha.digest().joinToString("") { "%02x".format(it) }
+            if ((info.sizeBytes > 0 && part.length() != info.sizeBytes) || (info.sha256.isNotEmpty() && hash != info.sha256)) {
+                part.delete()
+                error(tr("Pobrany plik jest uszkodzony lub niepełny. Spróbuj ponownie."))
+            }
+            if (!isOurs(context, part)) {
+                part.delete()
+                error(tr("Pobrany plik nie jest aktualizacją OpenDial – nie zostanie zainstalowany."))
+            }
             if (!part.renameTo(target)) error(tr("Nie można zapisać pliku aktualizacji"))
             onProgress(1f)
             target
         } finally {
             conn.disconnect()
         }
+    }
+
+    /** Ten sam pakiet, nowsza wersja i ten sam klucz podpisu – sprawdzone, zanim plik trafi do instalatora. */
+    private fun isOurs(context: Context, apk: File): Boolean {
+        val pm = context.packageManager
+        val flag = PackageManager.GET_SIGNING_CERTIFICATES
+        val file = pm.getPackageArchiveInfo(apk.path, flag) ?: return false
+        val own = pm.getPackageInfo(context.packageName, flag)
+        if (file.packageName != own.packageName || file.longVersionCode <= own.longVersionCode) return false
+        // Część telefonów nie odczytuje podpisu z pliku – wtedy pilnuje go sam instalator Androida.
+        val theirs = file.signingInfo ?: return true
+        val mine = own.signingInfo?.apkContentsSigners.orEmpty().toSet()
+        val known = theirs.apkContentsSigners.orEmpty().toSet() + theirs.signingCertificateHistory.orEmpty()
+        return mine.isEmpty() || known.isEmpty() || mine.any { it in known }
     }
 
     fun canInstall(context: Context) = context.packageManager.canRequestPackageInstalls()

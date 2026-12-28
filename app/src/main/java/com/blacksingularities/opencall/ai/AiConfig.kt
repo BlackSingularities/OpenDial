@@ -45,6 +45,8 @@ data class AiScreening(
     val handoff: AiHandoff = AiHandoff.BUSY,
     val noAnswerSeconds: Int = 15,
     val forwardingOn: Boolean = false,
+    /** Numer, na który operator naprawdę przekierowuje (z chwili potwierdzenia) – po zmianie agenta bywa inny. */
+    val forwardedNumber: String = "",
     // Kto trafia do asystenta
     val screenHidden: Boolean = true,
     /** Ponowny telefon z tego samego numeru w tym czasie (minuty) dzwoni normalnie; 0 = wyłączone. */
@@ -74,8 +76,18 @@ data class AiScreening(
     val autoBlockSpam: Boolean = false,
     val keepTranscripts: Boolean = true,
 ) {
+    /** Przekierowanie prowadzi do innego numeru niż obecny agent – trzeba je ustawić od nowa. */
+    val forwardingStale: Boolean get() = forwardingOn && !PhoneText.sameNumber(forwardedNumber, agentNumber)
+
     /** Czy telefon może już kierować połączenia do agenta. */
-    val ready: Boolean get() = enabled && forwardingOn && agentNumber.isNotBlank()
+    val ready: Boolean get() = enabled && forwardingOn && !forwardingStale
+
+    /** Nagrywanie ustawia tylko Vapi; gdzie indziej agent nie może zapowiadać czegoś, czego nie robi. */
+    val recording: Boolean get() = record && provider == AiProvider.VAPI
+
+    /** Czy to numer agenta (obecnego albo tego, na który nadal przekierowuje operator). */
+    fun isAgent(number: String): Boolean = (enabled || forwardingOn) &&
+        (PhoneText.sameNumber(number, agentNumber) || PhoneText.sameNumber(number, forwardedNumber))
 
     companion object {
         const val DEFAULT_IMPORTANT =
@@ -97,6 +109,7 @@ data class AiScreening(
             put("handoff", a.handoff.name)
             put("noAnswerSeconds", a.noAnswerSeconds)
             put("forwardingOn", a.forwardingOn)
+            put("forwardedNumber", a.forwardedNumber)
             put("screenHidden", a.screenHidden)
             put("repeatMinutes", a.repeatMinutes)
             put("recentOutgoingDays", a.recentOutgoingDays)
@@ -138,6 +151,8 @@ data class AiScreening(
                 handoff = AiHandoff.entries.firstOrNull { it.name == o.optString("handoff") } ?: d.handoff,
                 noAnswerSeconds = o.optInt("noAnswerSeconds", d.noAnswerSeconds).coerceIn(5, 30),
                 forwardingOn = b("forwardingOn", d.forwardingOn),
+                // Starsze wersje nie pamiętały numeru – był nim numer agenta.
+                forwardedNumber = s("forwardedNumber", if (b("forwardingOn", false)) s("agentNumber", "") else ""),
                 screenHidden = b("screenHidden", d.screenHidden),
                 repeatMinutes = o.optInt("repeatMinutes", d.repeatMinutes).coerceIn(0, 60),
                 recentOutgoingDays = o.optInt("recentOutgoingDays", d.recentOutgoingDays).coerceIn(0, 365),
@@ -205,6 +220,12 @@ object AiRules {
     fun disableCode(a: AiScreening): String = when (a.handoff) {
         AiHandoff.BUSY -> "##67#"
         AiHandoff.NO_ANSWER -> "##61#"
+    }
+
+    /** Kod, którym operator odpowiada, czy i dokąd przekierowuje. */
+    fun statusCode(a: AiScreening): String = when (a.handoff) {
+        AiHandoff.BUSY -> "*#67#"
+        AiHandoff.NO_ANSWER -> "*#61#"
     }
 
     /** Zapis międzynarodowy; numer krajowy dostaje kod kraju [country]. */

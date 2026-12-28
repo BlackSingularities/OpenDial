@@ -1,5 +1,13 @@
 package com.blacksingularities.opencall.ui
 
+import com.blacksingularities.opencall.reminders.CallbackReminders
+import com.blacksingularities.opencall.reminders.Callback
+import com.blacksingularities.opencall.data.restoredOnto
+import com.blacksingularities.opencall.data.ImportResult
+import com.blacksingularities.opencall.data.CallNotes
+import com.blacksingularities.opencall.data.CallNote
+import com.blacksingularities.opencall.data.Backup
+import com.blacksingularities.opencall.data.AutoBackup
 import android.Manifest
 import android.app.Application
 import android.content.ClipData
@@ -252,7 +260,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setAiProvider(p: AiProvider) {
         if (p == settings.ai.provider) return
         aiLines = emptyList()
-        updateAi { it.copy(provider = p, agentId = "", lineId = "", agentNumber = "", syncedHash = "", model = "", voice = "") }
+        updateAi { it.copy(provider = p, agentId = "", lineId = "", agentNumber = "", syncedHash = "", model = "", voice = "", record = false) }
         loadAi()
     }
 
@@ -304,15 +312,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Kod MMI idzie do operatora jak połączenie, a odpowiedź pokazuje system. */
+    /** Kod wysłany, czekamy na słowo użytkownika, co odpowiedział operator (true – włączanie, false – wyłączanie). */
+    var aiForwardingAsk by mutableStateOf<Boolean?>(null)
+        private set
+
+    /**
+     * Kod MMI idzie do operatora jak połączenie, a odpowiedź pokazuje system – aplikacja jej nie widzi, więc
+     * o wynik pyta użytkownika. W razie wątpliwości telefon ma dzwonić: włączenie liczy się dopiero po
+     * potwierdzeniu, a wyłączenie od razu.
+     */
     fun aiForwarding(on: Boolean) {
         val cfg = settings.ai
         val code = if (on) AiRules.enableCode(cfg) else AiRules.disableCode(cfg)
-        if (Dialer.call(ctx, code, settings.defaultSim)) {
-            updateAi { it.copy(forwardingOn = on) }
-        } else {
+        if (!Dialer.call(ctx, code, defaultSim)) {
             toast(tr("Brak uprawnienia do połączeń"))
+            return
         }
+        if (!on) updateAi { it.copy(forwardingOn = false) }
+        aiForwardingAsk = on
+    }
+
+    fun aiForwardingAnswer(confirmed: Boolean) {
+        val on = aiForwardingAsk ?: return
+        aiForwardingAsk = null
+        when {
+            on && confirmed -> updateAi { it.copy(forwardingOn = true, forwardedNumber = it.agentNumber) }
+            !on && confirmed -> updateAi { it.copy(forwardedNumber = "") }
+            !on -> updateAi { it.copy(forwardingOn = true) }
+        }
+    }
+
+    /** Pyta operatora o stan przekierowania; odpowiedź pokazuje system. */
+    fun aiForwardingStatus() {
+        if (!Dialer.call(ctx, AiRules.statusCode(settings.ai), defaultSim)) toast(tr("Brak uprawnienia do połączeń"))
     }
 
     fun aiRefresh() {
@@ -407,6 +439,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Po powrocie do aplikacji: pełne wczytanie tylko przy zmianie uprawnień lub roli (resztę łapią obserwatory). */
     fun refreshOnResume() {
+        // Ekran rozmowy może zapisać kartę domyślną, a powiadomienie – regułę; bierzemy bieżący stan z dysku.
+        settings = store.load()
+        notes = noteStore.load()
+        callbacks = CallbackReminders.load(ctx)
+        backupStatus = AutoBackup.status(ctx)
         val before = listOf(isDefaultDialer, hasContacts, hasCallLog, hasPhone)
         refreshPermissions()
         if (!loaded || before != listOf(isDefaultDialer, hasContacts, hasCallLog, hasPhone)) reload()
@@ -561,8 +598,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (Dialer.handleSecretCode(ctx, n) || deviceCode(n)) dialed = ""
     }
 
-    fun confirmPending(simId: String?) {
+    fun confirmPending(simId: String?, setDefault: Boolean = false) {
         val p = pendingCall ?: return
+        if (setDefault && simId != null) updateSettings { it.copy(defaultSim = simId) }
         pendingCall = null
         place(p.number, simId ?: p.simId ?: defaultSim)
     }
@@ -573,6 +611,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             openIntent(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
         } else {
             addingCall = false
+            if (callbacks.any { PhoneText.sameNumber(it.number, number) }) cancelCallback(number)
         }
     }
 
@@ -807,42 +846,114 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Kopia zapasowa ----------------------------------------------------------------------
 
-    fun exportContacts(uri: Uri) {
+    /** Trwa zapis albo odczyt kopii – kolejna operacja czeka na zakończenie tej. */
+    var dataBusy by mutableStateOf(false)
+        private set
+    var backupStatus by mutableStateOf(AutoBackup.status(app))
+        private set
+
+    private fun <T> dataJob(error: String, work: () -> T, done: (T) -> Unit) {
+        if (dataBusy) return
+        dataBusy = true
         viewModelScope.launch {
-            val n = withContext(Dispatchers.IO) {
-                runCatching {
-                    val drafts = contacts.mapNotNull { contactsRepo.fullDraft(it.id) }
-                    ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(VCard.writeAll(drafts).toByteArray()) }
-                    drafts.size
-                }.getOrNull()
-            }
-            toast(if (n != null) tr("Wyeksportowano kontakty: {0}", n) else tr("Eksport nieudany"))
+            val result = withContext(Dispatchers.IO) { runCatching(work) }
+            dataBusy = false
+            result.onSuccess(done).onFailure { toast(error) }
         }
     }
 
-    fun importContacts(uri: Uri) {
-        viewModelScope.launch {
-            val n = withContext(Dispatchers.IO) {
-                runCatching {
-                    val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
-                    val accounts = contactsRepo.accounts()
-                    val account = accounts.firstOrNull { !it.local && !it.sim } ?: accounts.firstOrNull()
-                    val list = VCard.parse(text)
-                    // Pomijamy kontakty, które już są (ta sama nazwa i numer).
-                    val existing = contacts.flatMap { c -> c.numbers.map { PhoneText.key(it.number) + "|" + c.searchName } }.toHashSet()
-                    var added = 0
-                    list.forEach { d ->
-                        val keys = d.phones.map { PhoneText.key(it.value) + "|" + PhoneText.fold(d.displayName) }
-                        if (keys.isNotEmpty() && keys.all { it in existing }) return@forEach
-                        if (contactsRepo.save(d.copy(account = account)) != null) added++
-                    }
-                    added
-                }.getOrNull()
-            }
-            reload()
-            toast(if (n != null) tr("Zaimportowano kontakty: {0}", n) else tr("Import nieudany"))
+    private fun <T> writeTo(uri: Uri, f: (java.io.OutputStream) -> T): T = checkNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).use(f)
+
+    private fun exported(e: Backup.Export) {
+        if (e.failed == 0) {
+            toast(tr("Wyeksportowano kontakty: {0}", e.saved))
+        } else {
+            infoDialog = tr("Kopia niepełna") to tr("Zapisane kontakty: {0}\nNie udało się odczytać: {1}", e.saved, e.failed)
         }
     }
+
+    private fun importText(r: ImportResult) = tr("Dodane: {0}\nPominięte, bo już są: {1}\nNieudane: {2}", r.added, r.skipped, r.failed)
+
+    fun exportContacts(uri: Uri) = dataJob(tr("Eksport nieudany"), { writeTo(uri) { Backup(ctx).writeContacts(it) } }, ::exported)
+
+    fun importContacts(uri: Uri) = dataJob(tr("Import nieudany"), { Backup(ctx).importContacts(uri) }) { r ->
+        reload()
+        infoDialog = tr("Import kontaktów") to importText(r)
+    }
+
+    /** Pełna kopia w jednym pliku .zip. */
+    fun exportAll(uri: Uri) = dataJob(tr("Eksport nieudany"), { writeTo(uri) { Backup(ctx).writeAll(it) } }, ::exported)
+
+    fun restoreAll(uri: Uri) = dataJob(tr("Nie udało się przywrócić kopii. Sprawdź, czy to plik .zip z OpenDial."), { Backup(ctx).restore(uri) }) { r ->
+        updateSettings { r.settings.restoredOnto(it) }
+        notes = r.notes
+        reload()
+        infoDialog = tr("Przywrócono kopię") to listOfNotNull(
+            importText(r.contacts),
+            tr("Niezablokowane numery: {0} – ustaw OpenDial jako aplikację telefonu i przywróć kopię ponownie.", r.blockedFailed).takeIf { r.blockedFailed > 0 },
+        ).joinToString("\n")
+    }
+
+    /** Folder automatycznej kopii; null wyłącza ją (gotowe pliki zostają). */
+    fun setBackupFolder(uri: Uri?) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val old = settings.backupFolder
+        if (uri != null && runCatching { ctx.contentResolver.takePersistableUriPermission(uri, flags) }.isFailure) {
+            toast(tr("Ten folder nie pozwala na stały zapis – wybierz inny"))
+            return
+        }
+        if (old.isNotBlank() && old != uri?.toString()) runCatching { ctx.contentResolver.releasePersistableUriPermission(Uri.parse(old), flags) }
+        updateSettings { it.copy(backupFolder = uri?.toString().orEmpty()) }
+        AutoBackup.schedule(ctx, settings)
+        if (uri != null) backupNow()
+    }
+
+    fun backupNow() = dataJob(tr("Kopia nieudana"), { AutoBackup.run(ctx) }) { ok ->
+        backupStatus = AutoBackup.status(ctx)
+        toast(if (ok) tr("Kopia zapisana") else tr("Kopia nieudana"))
+    }
+
+    // ---- Notatki i „oddzwoń później” ---------------------------------------------------------
+
+    private val noteStore = CallNotes(app)
+    var notes by mutableStateOf(noteStore.load())
+        private set
+
+    /** Otwarte okno notatki: numer i notatka do edycji (null – nowa). */
+    var noteEdit by mutableStateOf<Pair<String, CallNote?>?>(null)
+
+    fun notesFor(numbers: List<String>): List<CallNote> = notes.filter { n -> numbers.any { PhoneText.sameNumber(it, n.number) } }
+
+    fun saveNote(number: String, note: CallNote?, text: String) {
+        noteEdit = null
+        notes = if (note == null) noteStore.add(number, text) else noteStore.update { list -> list.map { if (it.id == note.id) it.copy(text = text) else it } }
+    }
+
+    fun deleteNote(id: Long) {
+        noteEdit = null
+        notes = noteStore.update { list -> list.filterNot { it.id == id } }
+    }
+
+    var callbacks by mutableStateOf(CallbackReminders.load(app))
+        private set
+
+    /** Numer, dla którego wybierana jest pora przypomnienia. */
+    var callbackFor by mutableStateOf<String?>(null)
+
+    fun setCallback(number: String, at: Long) {
+        callbackFor = null
+        CallbackReminders.set(ctx, Callback(number, contactFor(number)?.name, at))
+        callbacks = CallbackReminders.load(ctx)
+        toast(if (CallbackReminders.canNotify(ctx)) tr("Przypomnę: {0}", Format.full(at)) else tr("Zezwól na powiadomienia, inaczej przypomnienie się nie pokaże"))
+    }
+
+    fun cancelCallback(number: String) {
+        CallbackReminders.cancel(ctx, number)
+        callbacks = CallbackReminders.load(ctx)
+    }
+
+    /** Numer (i nazwa) z innej aplikacji, czekający na wybór kontaktu. */
+    var insertNumber by mutableStateOf<Pair<String, String?>?>(null)
 
     fun exportCallLog(uri: Uri) {
         viewModelScope.launch {

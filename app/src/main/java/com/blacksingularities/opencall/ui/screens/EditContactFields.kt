@@ -1,70 +1,38 @@
 package com.blacksingularities.opencall.ui.screens
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
-import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddAPhoto
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.Business
-import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Contacts
-import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Dialpad
-import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Place
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Voicemail
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,9 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -82,31 +48,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.blacksingularities.opencall.data.AccountRef
 import com.blacksingularities.opencall.data.ContactDraft
 import com.blacksingularities.opencall.data.ContactKinds
 import com.blacksingularities.opencall.data.DraftField
-import com.blacksingularities.opencall.data.GroupRef
-import com.blacksingularities.opencall.data.PhoneText
 import com.blacksingularities.opencall.data.PostalField
 import com.blacksingularities.opencall.i18n.tr
 import com.blacksingularities.opencall.ui.AppViewModel
-import com.blacksingularities.opencall.ui.Avatar
 import com.blacksingularities.opencall.ui.Format
-import com.blacksingularities.opencall.ui.Route
-import com.blacksingularities.opencall.ui.components.ActionRow
 import com.blacksingularities.opencall.ui.components.ChoiceDialog
-import com.blacksingularities.opencall.ui.components.DarkDialog
 import com.blacksingularities.opencall.ui.components.DarkField
-import com.blacksingularities.opencall.ui.components.Page
-import com.blacksingularities.opencall.ui.components.PhotoCropper
-import com.blacksingularities.opencall.ui.components.PillButton
 import com.blacksingularities.opencall.ui.components.RoundIcon
-import com.blacksingularities.opencall.ui.components.SwitchRow
 import com.blacksingularities.opencall.ui.theme.Palette
 import com.blacksingularities.opencall.ui.theme.reactive
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Sekcje formularza – rzadziej używane pojawiają się dopiero po wypełnieniu albo „Dodaj pole”. */
 internal enum class Sec { NAME, PHONE, EMAIL, ADDRESS, WORK, EVENTS, RELATIONS, IM, SIP, WEB, GROUPS, NOTE, OPTIONS }
@@ -270,6 +223,9 @@ internal fun FieldCard(
 internal fun AddressCard(a: PostalField, onChange: (PostalField) -> Unit, onType: () -> Unit, onRemove: () -> Unit, focus: Boolean, onFocused: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Field(a.street, { onChange(a.copy(street = it)) }, tr("Ulica i numer"), Icons.Rounded.Place, cap = KeyboardCapitalization.Words, singleLine = false, focus = focus, onFocused = onFocused)
+        // Rzadkie pole: widoczne tylko w adresach, które już mają skrytkę.
+        val withBox = remember { a.pobox.isNotBlank() }
+        if (withBox || a.pobox.isNotBlank()) Field(a.pobox, { onChange(a.copy(pobox = it)) }, tr("Skrytka pocztowa"))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Field(a.postcode, { onChange(a.copy(postcode = it)) }, tr("Kod"), modifier = Modifier.weight(0.38f))
             Field(a.city, { onChange(a.copy(city = it)) }, tr("Miejscowość"), cap = KeyboardCapitalization.Words, modifier = Modifier.weight(0.62f))

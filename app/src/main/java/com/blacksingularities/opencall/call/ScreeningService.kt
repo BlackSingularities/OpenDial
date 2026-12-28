@@ -46,7 +46,7 @@ class ScreeningService : CallScreeningService() {
             (Build.VERSION.SDK_INT >= 30 && details.handlePresentation != TelecomManager.PRESENTATION_ALLOWED)
 
         // Agent przełącza rozmowę ze swojego numeru. Odrzucenie zapętliłoby ją z powrotem do niego.
-        if (s.ai.enabled && !hidden && PhoneText.sameNumber(number, s.ai.agentNumber)) {
+        if (!hidden && s.ai.isAgent(number)) {
             respondToCall(details, CallResponse.Builder().build())
             return
         }

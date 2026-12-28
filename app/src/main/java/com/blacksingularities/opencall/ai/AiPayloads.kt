@@ -131,7 +131,7 @@ object AiPayloads {
                     put("structuredDataPlan", JSONObject().put("enabled", true).put("schema", verdictSchema()))
                 },
             )
-            put("artifactPlan", JSONObject().put("recordingEnabled", a.record))
+            put("artifactPlan", JSONObject().put("recordingEnabled", a.recording))
         }
     }
 

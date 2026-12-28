@@ -1,12 +1,11 @@
 package com.blacksingularities.opencall.ui
 
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.animation.animateColorAsState
+import com.blacksingularities.opencall.ui.screens.SharedDialogs
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import com.blacksingularities.opencall.ui.components.SwitchRow
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -16,7 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import com.blacksingularities.opencall.ui.screens.stepPage
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -37,10 +34,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.SimCard
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,8 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -117,6 +110,7 @@ fun AppRoot(vm: AppViewModel, onRequestRole: () -> Unit, onRequestPermissions: (
             MessagePill(vm.message)
         }
         PendingCallDialog(vm)
+        SharedDialogs(vm)
         InfoDialog(vm)
     }
 }
@@ -203,6 +197,7 @@ private fun InfoDialog(vm: AppViewModel) {
 private fun PendingCallDialog(vm: AppViewModel) {
     val p = vm.pendingCall ?: return
     val title = p.name ?: PhoneText.pretty(p.number)
+    var keep by remember(p) { mutableStateOf(false) }
     DarkDialog(
         if (p.needsSim) tr("Zadzwoń z karty") else tr("Zadzwonić?"),
         onDismiss = { vm.pendingCall = null },
@@ -226,7 +221,7 @@ private fun PendingCallDialog(vm: AppViewModel) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(Palette.Fg.copy(alpha = 0.07f))
-                        .reactive(s.label, pressScale = 0.97f) { vm.confirmPending(s.id) }
+                        .reactive(s.label, pressScale = 0.97f) { vm.confirmPending(s.id, setDefault = keep) }
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -240,7 +235,7 @@ private fun PendingCallDialog(vm: AppViewModel) {
                     }
                 }
             }
-            Text(tr("Domyślną kartę ustawisz w Ustawieniach → Połączenia."), fontSize = 11.sp, color = Palette.TextDim)
+            SwitchRow(Icons.Rounded.SimCard, tr("Zapamiętaj wybór"), tr("Ta karta będzie domyślna – zmienisz to w Ustawieniach → Połączenia"), keep) { keep = it }
         }
     }
 }

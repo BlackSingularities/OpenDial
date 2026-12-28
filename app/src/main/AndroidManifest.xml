@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- Połączenia i rola domyślnej aplikacji telefonu -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- Odsłuch poczty głosowej: domyślny dialer ma dostęp do nagrań, te uprawnienia go formalizują. -->
-    <uses-permission android:name="com.android.voicemail.permission.READ_VOICEMAIL" />
-    <uses-permission android:name="com.android.voicemail.permission.WRITE_VOICEMAIL" />
+    <uses-permission android:name="com.android.voicemail.permission.READ_VOICEMAIL" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="com.android.voicemail.permission.WRITE_VOICEMAIL" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
@@ -22,7 +23,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Przypomnienia o urodzinach: okresowe zadanie systemu przetrwa restart telefonu. -->
+    <!-- Przypomnienia i automatyczna kopia: zadania i budzik wracają po restarcie telefonu. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Aktualizacje z GitHub Releases i rozmowy asystenta AI -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -181,6 +182,26 @@
             android:name=".reminders.EventReminderJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".data.BackupJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Skróty i widżet ulubionych po zmianie w kontaktach -->
+        <service
+            android:name=".launcher.LauncherSyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- „Oddzwoń później” -->
+        <receiver
+            android:name=".reminders.CallbackReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".call.MissedCallReceiver"

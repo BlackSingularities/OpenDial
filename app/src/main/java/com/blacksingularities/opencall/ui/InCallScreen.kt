@@ -1,5 +1,7 @@
 package com.blacksingularities.opencall.ui
 
+import androidx.compose.material.icons.rounded.EditNote
+import com.blacksingularities.opencall.ui.components.SwitchRow
 import android.telecom.CallAudioState
 import android.telecom.DisconnectCause
 import androidx.compose.animation.AnimatedContent
@@ -141,12 +143,15 @@ fun InCallScreen(
     onMinimize: () -> Unit,
 ) {
     val primary = CallManager.primary(calls)
-    val shown = primary ?: ended
+    // W trakcie rozłączania nie ma już głównego połączenia – zostaje na ekranie z zatrzymanym czasem.
+    val shown = primary ?: ended ?: calls.firstOrNull()
     var dialpad by remember { mutableStateOf(false) }
     var replies by remember { mutableStateOf(false) }
     var routes by remember { mutableStateOf(false) }
     var members by remember { mutableStateOf(false) }
     var rttPanel by remember { mutableStateOf(false) }
+    var noteFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(dialpadRequested) {
         if (dialpadRequested) {
             dialpad = true
@@ -220,7 +225,11 @@ fun InCallScreen(
                     Text(it, color = Palette.Call.TextDim, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 10.dp, vertical = 4.dp))
                 }
                 Spacer(Modifier.weight(1f))
-                Spacer(Modifier.size(40.dp))
+                if (!ringing && primary != null && primary.number.isNotBlank()) {
+                    GlassIconButton(Icons.Rounded.EditNote, tr("Dodaj notatkę"), size = 40.dp) { noteFor = primary.number to primary.title.ifBlank { PhoneText.pretty(primary.number) } }
+                } else {
+                    Spacer(Modifier.size(40.dp))
+                }
             }
             // Pasek drugiego połączenia: zawieszone / oczekujące – dotknięcie zamienia.
             others.forEach { o ->
@@ -303,6 +312,13 @@ fun InCallScreen(
     }
     if (primary?.selectingAccount == true) AccountPicker(primary)
     RttRequestDialog(onAccepted = { rttPanel = true })
+    PostDialDialog()
+    noteFor?.let { (number, who) ->
+        com.blacksingularities.opencall.ui.screens.NoteDialog(who, "", onDismiss = { noteFor = null }) { text ->
+            noteFor = null
+            com.blacksingularities.opencall.data.CallNotes(context).add(number, text)
+        }
+    }
     if (routes && audio != null) {
         AudioRouteDialog(audio) { routes = false }
     }
@@ -327,12 +343,16 @@ fun InCallScreen(
 @Composable
 private fun AccountPicker(c: CallView) {
     val choices = remember(c.call) { CallManager.accountChoices(c.call) }
+    var keep by remember(c.call) { mutableStateOf(false) }
     ChoiceDialog(
         tr("Zadzwoń z karty"),
         choices.map { Icons.Rounded.SimCard to listOfNotNull(it.label, it.number).joinToString(" · ") },
         onDismiss = { c.call.disconnect() },
         subtitle = if (choices.isEmpty()) tr("Brak dostępnej karty SIM") else c.title.ifBlank { null },
-    ) { i -> CallManager.selectAccount(c.call, choices[i]) }
+        footer = if (choices.size < 2) null else {
+            { SwitchRow(Icons.Rounded.SimCard, tr("Zapamiętaj wybór"), tr("Ta karta będzie domyślna w OpenDial"), keep) { keep = it } }
+        },
+    ) { i -> CallManager.selectAccount(c.call, choices[i], remember = keep) }
 }
 
 /**
@@ -514,7 +534,7 @@ private fun CallerHeader(c: CallView, ended: Boolean, settings: AppSettings, roo
         }.joinToString(" · ")
         if (sub.isNotBlank()) Text(sub, fontSize = 15.sp, color = Palette.Call.TextDim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
         if (ended) {
-            val dur = if (c.connectTime > 0) PhoneText.duration((System.currentTimeMillis() - c.connectTime) / 1000) else null
+            val dur = if (c.connectTime > 0) PhoneText.duration(((c.endedAt.takeIf { it > 0 } ?: System.currentTimeMillis()) - c.connectTime).coerceAtLeast(0) / 1000) else null
             if (dur != null) Text(dur, style = MonoDigits.copy(fontSize = 22.sp), color = Palette.Call.TextDim, modifier = Modifier.padding(top = 14.dp))
         } else if (c.active && c.connectTime > 0) {
             var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1051,6 +1071,24 @@ private fun RttRequestDialog(onAccepted: () -> Unit) {
     }
 }
 
+/** Numer z „;”: przed wysłaniem dalszych cyfr (np. wewnętrznego) czekamy na zgodę. */
+@Composable
+private fun PostDialDialog() {
+    val tick by CallManager.tick.collectAsState()
+    val (_, digits) = remember(tick) { CallManager.postDial } ?: return
+    DarkDialog(
+        tr("Wysłać dalsze cyfry?"),
+        onDismiss = { CallManager.answerPostDial(false) },
+        buttons = {
+            PillButton(tr("Nie"), primary = false) { CallManager.answerPostDial(false) }
+            PillButton(tr("Wyślij")) { CallManager.answerPostDial(true) }
+        },
+    ) {
+        Text(digits, style = MonoDigits.copy(fontSize = 22.sp), color = Palette.Fg, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Text(tr("Numer zawiera cyfry do wysłania po połączeniu, np. numer wewnętrzny."), color = Palette.TextDim, fontSize = 13.sp)
+    }
+}
+
 private class Toggle(
     val icon: ImageVector,
     val label: String,
@@ -1073,6 +1111,8 @@ private fun ToggleButton(t: Toggle) {
     )
 }
 
+// Bez zgody na Bluetooth nazwa jest niedostępna – runCatching zostawia zwykłą etykietę.
+@android.annotation.SuppressLint("MissingPermission")
 @Suppress("DEPRECATION")
 private fun audioDeviceName(a: CallAudioState?): String? =
     runCatching { a?.activeBluetoothDevice?.name }.getOrNull()

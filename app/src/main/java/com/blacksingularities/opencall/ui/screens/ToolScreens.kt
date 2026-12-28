@@ -65,7 +65,6 @@ import com.blacksingularities.opencall.ui.Avatar
 import com.blacksingularities.opencall.ui.Format
 import com.blacksingularities.opencall.ui.components.ActionRow
 import com.blacksingularities.opencall.ui.components.ChipRow
-import com.blacksingularities.opencall.ui.components.ChoiceDialog
 import com.blacksingularities.opencall.ui.components.DarkDialog
 import com.blacksingularities.opencall.ui.components.DarkField
 import com.blacksingularities.opencall.ui.components.EmptyState
@@ -259,7 +258,7 @@ private fun Columns(values: List<Int>, labels: List<String>) {
     ) {
         values.forEachIndexed { i, v ->
             Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
-                if (v > 0) Text(v.toString(), fontSize = 9.sp, color = Palette.TextDim)
+                if (v > 0) Text(v.toString(), fontSize = 11.sp, color = Palette.TextDim)
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -268,7 +267,7 @@ private fun Columns(values: List<Int>, labels: List<String>) {
                         .background(if (v == max) Palette.Fg else Palette.Fg.copy(alpha = 0.35f)),
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(labels.getOrElse(i) { "" }, fontSize = 10.sp, color = Palette.TextDim, maxLines = 1)
+                Text(labels.getOrElse(i) { "" }, fontSize = 11.sp, color = Palette.TextDim, maxLines = 1)
             }
         }
     }
@@ -420,10 +419,9 @@ fun SpeedDialScreen(vm: AppViewModel) {
         }
     }
     pickContact?.let { k ->
-        val list = remember(vm.contacts) { vm.contacts.filter { it.numbers.isNotEmpty() } }
-        ChoiceDialog(tr("Wybierz kontakt"), list.take(300).map { Icons.Rounded.Person to it.name + " · " + PhoneText.pretty(it.primaryNumber!!.number) }, onDismiss = { pickContact = null }) { i ->
+        ContactPicker(vm.contacts, tr("Wybierz kontakt"), onDismiss = { pickContact = null }, perNumber = true) { _, number ->
             pickContact = null
-            vm.updateSettings { it.copy(speedDial = it.speedDial + (k to list[i].primaryNumber!!.number)) }
+            vm.updateSettings { it.copy(speedDial = it.speedDial + (k to number)) }
         }
     }
 }
@@ -480,19 +478,47 @@ fun QuickRepliesScreen(vm: AppViewModel) {
     }
 }
 
-/** Kopia zapasowa: kontakty jako vCard (eksport i import), historia połączeń jako CSV. */
+/** Kopia zapasowa: pełna (także automatyczna), kontakty jako vCard, historia połączeń jako CSV. */
 @Composable
 fun BackupScreen(vm: AppViewModel) {
     val exportVcf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x-vcard")) { uri -> uri?.let { vm.exportContacts(it) } }
     val importVcf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importContacts(it) } }
     val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri -> uri?.let { vm.exportCallLog(it) } }
     val stamp = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()) }
+    val exportAll = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let { vm.exportAll(it) } }
+    var restoreFrom by remember { mutableStateOf<android.net.Uri?>(null) }
+    val restoreAll = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreFrom = uri }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { vm.setBackupFolder(it) } }
+    val ready = !vm.dataBusy
+    val auto = vm.settings.backupFolder.isNotBlank()
     Page(tr("Kopia zapasowa"), onBack = { vm.pop() }) {
+        if (vm.dataBusy) Text(tr("Trwa praca na pliku – przy wielu zdjęciach może to potrwać kilka minut. Nie zamykaj aplikacji."), color = Palette.TextDim, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
+        Group(tr("Pełna kopia")) {
+            ActionRow(Icons.Rounded.Upload, tr("Zapisz pełną kopię"), tr("Kontakty ze zdjęciami i grupami, ustawienia, blokady i notatki w jednym pliku .zip"), enabled = ready && vm.hasContacts) {
+                exportAll.launch("OpenDial-$stamp.zip")
+            }
+            ActionRow(Icons.Rounded.Download, tr("Przywróć pełną kopię"), tr("Dodaje brakujące kontakty i zastępuje ustawienia"), enabled = ready && vm.hasContacts) {
+                restoreAll.launch(arrayOf("application/zip", "application/octet-stream"))
+            }
+            SwitchRow(
+                Icons.Rounded.History,
+                tr("Automatycznie co tydzień"),
+                when {
+                    !auto -> tr("Wybierzesz folder; zostają 4 ostatnie kopie")
+                    vm.backupStatus.failed -> tr("Ostatnia próba nieudana – sprawdź, czy folder nadal istnieje")
+                    vm.backupStatus.last > 0 -> tr("Ostatnia kopia: {0}", com.blacksingularities.opencall.ui.Format.full(vm.backupStatus.last))
+                    else -> tr("Pierwsza kopia jeszcze się nie zapisała")
+                },
+                auto,
+                enabled = ready && (auto || vm.hasContacts),
+            ) { on -> if (on) folder.launch(null) else vm.setBackupFolder(null) }
+            if (auto) ActionRow(Icons.Rounded.Upload, tr("Zapisz kopię teraz"), tr("Do wybranego folderu"), enabled = ready) { vm.backupNow() }
+        }
         Group(tr("Kontakty")) {
-            ActionRow(Icons.Rounded.Upload, tr("Eksportuj do pliku vCard"), tr("{0} kontaktów · .vcf (Google, iPhone, Outlook)", vm.contacts.size), enabled = vm.contacts.isNotEmpty()) {
+            ActionRow(Icons.Rounded.Upload, tr("Eksportuj do pliku vCard"), tr("{0} kontaktów · .vcf (Google, iPhone, Outlook)", vm.contacts.size), enabled = ready && vm.contacts.isNotEmpty()) {
                 exportVcf.launch("Kontakty-$stamp.vcf")
             }
-            ActionRow(Icons.Rounded.Download, tr("Importuj z pliku vCard"), tr("Pomija kontakty, które już masz")) {
+            ActionRow(Icons.Rounded.Download, tr("Importuj z pliku vCard"), tr("Pomija kontakty, które już masz"), enabled = ready && vm.hasContacts) {
                 importVcf.launch(arrayOf("text/x-vcard", "text/vcard", "text/directory", "application/octet-stream", "*/*"))
             }
         }
@@ -502,10 +528,25 @@ fun BackupScreen(vm: AppViewModel) {
             }
         }
         Text(
-            tr("Pliki zapisujesz, gdzie chcesz – w telefonie, na karcie albo w chmurze. Nic nie jest wysyłane automatycznie."),
+            tr("Pliki trafiają tylko tam, gdzie wskażesz – do telefonu, na kartę albo do chmury. Nie są szyfrowane, więc trzymaj je w bezpiecznym miejscu. Klucze API i rozmowy asystenta AI nie wchodzą do kopii."),
             color = Palette.TextDim,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 6.dp),
         )
+    }
+    restoreFrom?.let { uri ->
+        DarkDialog(
+            tr("Przywrócić kopię?"),
+            onDismiss = { restoreFrom = null },
+            buttons = {
+                PillButton(tr("Anuluj"), primary = false) { restoreFrom = null }
+                PillButton(tr("Przywróć")) {
+                    restoreFrom = null
+                    vm.restoreAll(uri)
+                }
+            },
+        ) {
+            Text(tr("Obecne ustawienia i reguły blokad zostaną zastąpione tymi z kopii. Kontakty, których brakuje, zostaną dodane, a żaden nie zostanie usunięty."), color = Palette.TextDim, fontSize = 13.sp)
+        }
     }
 }

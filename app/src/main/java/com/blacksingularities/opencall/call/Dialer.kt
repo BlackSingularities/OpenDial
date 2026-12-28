@@ -89,10 +89,16 @@ object Dialer {
      * potwierdzenia, wybór karty SIM i wszystkie filtry.
      */
     fun isEmergency(context: Context, number: String): Boolean {
-        val digits = number.filter { it.isDigit() || it == '+' }
-        if (digits.isEmpty() || digits.length > 6 || digits.startsWith("+")) return false
+        val digits = emergencyCandidate(number) ?: return false
         val system = runCatching { context.getSystemService(TelephonyManager::class.java)?.isEmergencyNumber(digits) }.getOrNull()
         return system == true || (system == null && digits in fallbackEmergency)
+    }
+
+    /** Cyfry, które mogą być numerem alarmowym; kody („*112#”), numery z „+” i długie nim nie są. */
+    fun emergencyCandidate(number: String): String? {
+        if (number.any { it == '*' || it == '#' }) return null
+        val digits = number.filter { it.isDigit() || it == '+' }
+        return digits.takeIf { it.isNotEmpty() && it.length <= 6 && !it.startsWith("+") }
     }
 
     private const val EMERGENCY_PREFS = "emergency"

@@ -1,5 +1,6 @@
 package com.blacksingularities.opencall.ui.screens
 
+import com.blacksingularities.opencall.ui.components.DarkDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -190,13 +191,17 @@ fun AiScreeningScreen(vm: AppViewModel) {
         Group(null) {
             Step(connected, tr("Połącz platformę"), tr("Klucz API i numer agenta"))
             Step(connected && synced, tr("Wyślij ustawienia do agenta"), if (connected && !synced) tr("Są niewysłane zmiany") else tr("Powitanie, zasady i przełączanie"))
-            Step(a.forwardingOn, tr("Włącz przekierowanie"), tr("Kod u operatora, jednorazowo"))
+            Step(
+                a.forwardingOn && !a.forwardingStale,
+                tr("Włącz przekierowanie"),
+                if (a.forwardingStale) tr("Prowadzi do poprzedniego numeru – ustaw je ponownie") else tr("Kod u operatora, jednorazowo"),
+            )
             SwitchRow(
                 Icons.Rounded.SmartToy,
                 tr("Asystent włączony"),
                 tr("Nieznane numery trafiają do AI"),
                 a.enabled,
-                enabled = a.enabled || (connected && a.forwardingOn),
+                enabled = a.enabled || (connected && a.forwardingOn && !a.forwardingStale),
             ) { v -> set { it.copy(enabled = v) } }
         }
 
@@ -258,8 +263,20 @@ fun AiScreeningScreen(vm: AppViewModel) {
                     enabled = a.agentNumber.isNotBlank(),
                 ) { vm.aiForwarding(true) }
             } else {
+                if (a.forwardingStale) {
+                    Fields {
+                        Hint(tr("Operator nadal przekierowuje na {0}, a agent ma już inny numer. Do czasu zmiany asystent nie przejmuje połączeń.", PhoneText.pretty(a.forwardedNumber)), Palette.Record)
+                    }
+                    ActionRow(
+                        Icons.AutoMirrored.Rounded.PhoneForwarded,
+                        tr("Przekieruj na nowy numer"),
+                        if (a.agentNumber.isBlank()) tr("Najpierw podaj numer agenta") else AiRules.enableCode(a),
+                        enabled = a.agentNumber.isNotBlank(),
+                    ) { vm.aiForwarding(true) }
+                }
                 ActionRow(Icons.Rounded.PhoneDisabled, tr("Wyłącz przekierowanie"), AiRules.disableCode(a), danger = true) { vm.aiForwarding(false) }
             }
+            ActionRow(Icons.Rounded.Refresh, tr("Sprawdź u operatora"), AiRules.statusCode(a)) { vm.aiForwardingStatus() }
             ActionRow(Icons.Rounded.Call, tr("Zadzwoń do agenta na próbę"), tr("Sprawdzisz powitanie i głos"), enabled = a.agentNumber.isNotBlank()) { vm.call(a.agentNumber) }
             Fields {
                 Hint(tr("Przekierowanie działa też, gdy sam odrzucisz połączenie albo masz zajęte – wtedy również odbierze agent. Operator może doliczać opłatę za przekierowane połączenia. Jeśli po odrzuceniu dzwoniący słyszy pocztę lub zajęte, wybierz tryb cichy."))
@@ -354,6 +371,18 @@ fun AiScreeningScreen(vm: AppViewModel) {
         Spacer(Modifier.height(16.dp))
     }
 
+    vm.aiForwardingAsk?.let { on ->
+        DarkDialog(
+            if (on) tr("Czy operator włączył przekierowanie?") else tr("Czy operator wyłączył przekierowanie?"),
+            onDismiss = { vm.aiForwardingAnswer(false) },
+            buttons = {
+                PillButton(tr("Nie"), primary = false) { vm.aiForwardingAnswer(false) }
+                PillButton(tr("Tak")) { vm.aiForwardingAnswer(true) }
+            },
+        ) {
+            Text(tr("Odpowiedź operatora pokazuje telefon, a aplikacja jej nie widzi. Potwierdź dopiero, gdy ją przeczytasz. Przy błędzie wybierz „Nie”."), color = Palette.TextDim, fontSize = 13.sp)
+        }
+    }
     if (providerPicker) {
         ChoiceDialog(
             tr("Platforma agenta"),

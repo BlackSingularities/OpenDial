@@ -32,6 +32,15 @@ class UpdatesTest {
     }
 
     @Test
+    fun digestIsOptionalAndValidated() {
+        fun sha(digest: String) = parseRelease(release.replace("\"size\": 7340032", "\"size\": 7340032, \"digest\": \"$digest\"")).sha256
+        assertEquals("", parseRelease(release).sha256)
+        assertEquals("ab".repeat(32), sha("sha256:" + "AB".repeat(32)))
+        assertEquals("", sha("md5:1234"))
+        assertEquals("", sha("sha256:krótkie"))
+    }
+
+    @Test
     fun skipsWatchApkAndPicksPhoneOne() {
         val json = """
             {

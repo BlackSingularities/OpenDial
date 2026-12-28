@@ -5,11 +5,6 @@ package com.blacksingularities.opencall.data
 import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.ContentValues
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
@@ -30,9 +25,6 @@ import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.Groups
 import android.provider.ContactsContract.RawContacts
-import com.blacksingularities.opencall.i18n.tr
-import java.io.ByteArrayOutputStream
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Zapis kontaktu: formularz z surowego kontaktu, zapis pól obsługiwanych przez formularz,
@@ -111,7 +103,33 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
     /** Dane ze wszystkich połączonych wpisów, z każdą notatką – do udostępniania i kopii, nie do zapisu. */
     fun fullDraft(id: Long): ContactDraft? {
         val d = details(id) ?: return null
-        return mergeDrafts(d.rawContactIds.map { readRaw(it, ContactDraft(id = id), allNotes = true) })
+        val photo = d.rawContactIds.firstNotNullOfOrNull { photoBytes(it) }
+        return mergeDrafts(d.rawContactIds.map { readRaw(it, ContactDraft(id = id), allNotes = true) })?.copy(
+            groupNames = d.groups,
+            photo = photo,
+            photoChanged = photo != null,
+            starred = d.starred,
+            // Adres kanoniczny niesie tytuł dzwonka, więc inny telefon odnajdzie ten sam dźwięk albo żaden.
+            ringtone = d.customRingtone?.let { r -> runCatching { cr.canonicalize(Uri.parse(r))?.toString() }.getOrNull() ?: r },
+            sendToVoicemail = d.sendToVoicemail,
+        )
+    }
+
+    /**
+     * Zapis kontaktu z pliku do [account]: grupy po nazwach (brakujące powstają), zdjęcie zmniejszone do
+     * rozmiaru, który przyjmuje baza, a dzwonek tylko wtedy, gdy jest w tym telefonie.
+     */
+    fun saveImported(d: ContactDraft, account: AccountRef?, groupIds: MutableMap<String, Long>, shrink: (ByteArray) -> ByteArray?): Long? {
+        if (groupIds.isEmpty()) groups(account).forEach { groupIds[it.title.lowercase()] = it.id }
+        val ids = d.groupNames.mapNotNull { n -> groupIds[n.lowercase()] ?: createGroup(account, n)?.also { groupIds[n.lowercase()] = it } }
+        val photo = d.photo?.let(shrink)
+        val ringtone = d.ringtone?.let { r ->
+            runCatching {
+                val uri = cr.uncanonicalize(Uri.parse(r)) ?: return@runCatching null
+                cr.openAssetFileDescriptor(uri, "r")?.use { uri.toString() }
+            }.getOrNull()
+        }
+        return save(d.copy(account = account, groups = ids.toSet(), photo = photo, photoChanged = photo != null, ringtone = ringtone))
     }
 
     /** Wypełnia [base] danymi surowego kontaktu. Z wierszy jednokrotnych formularz pokazuje pierwszy, resztę pamięta w keepRows. */
@@ -383,6 +401,7 @@ internal class ContactWriter(private val repo: ContactsRepo, private val reader:
                 dataInsert().withValue(Data.MIMETYPE, StructuredPostal.CONTENT_ITEM_TYPE)
                     .withValue(StructuredPostal.FORMATTED_ADDRESS, it.formatted)
                     .withValue(StructuredPostal.STREET, it.street.orNull())
+                    .withValue(StructuredPostal.POBOX, it.pobox.orNull())
                     .withValue(StructuredPostal.POSTCODE, it.postcode.orNull())
                     .withValue(StructuredPostal.CITY, it.city.orNull())
                     .withValue(StructuredPostal.REGION, it.region.orNull())

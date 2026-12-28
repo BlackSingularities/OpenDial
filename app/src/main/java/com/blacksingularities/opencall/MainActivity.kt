@@ -1,6 +1,5 @@
 package com.blacksingularities.opencall
 
-import com.blacksingularities.opencall.feedback.Feedback
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -34,7 +33,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Feedback.install(this, "opencall")
         enableEdgeToEdge()
         UpdateManager.clearUpdatedNotification(this)
         CallManager.attach(this)
@@ -130,7 +128,10 @@ class MainActivity : ComponentActivity() {
             }
             Intent.ACTION_INSERT, Intent.ACTION_INSERT_OR_EDIT -> {
                 vm.stack.clear()
-                vm.newContact(intent.getStringExtra(ContactsContract.Intents.Insert.PHONE), intent.getStringExtra(ContactsContract.Intents.Insert.NAME))
+                val number = intent.getStringExtra(ContactsContract.Intents.Insert.PHONE)
+                val name = intent.getStringExtra(ContactsContract.Intents.Insert.NAME)
+                // „Dodaj do kontaktów”: nowy albo istniejący kontakt – wybiera użytkownik.
+                if (intent.action == Intent.ACTION_INSERT_OR_EDIT && !number.isNullOrBlank()) vm.insertNumber = number to name else vm.newContact(number, name)
             }
             ACTION_SHOW_RECENTS -> {
                 vm.stack.clear()

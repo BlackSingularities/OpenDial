@@ -1,5 +1,6 @@
 package com.blacksingularities.opencall.call
 
+import com.blacksingularities.opencall.reminders.CallbackReminders
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -22,6 +23,7 @@ class CallActionReceiver : BroadcastReceiver() {
             ACTION_CALL_BACK -> {
                 CallNotifications.cancelMissed(context)
                 val number = intent.getStringExtra(EXTRA_NUMBER) ?: return
+                CallbackReminders.cancel(context, number)
                 Dialer.call(context, number, SettingsStore(context).load().defaultSim)
             }
             ACTION_AI_BLOCK -> {

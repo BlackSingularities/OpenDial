@@ -1,5 +1,7 @@
 package com.blacksingularities.opencall.ui.screens
 
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.EditNote
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -88,7 +90,6 @@ import com.blacksingularities.opencall.ui.components.RoundIcon
 import com.blacksingularities.opencall.ui.components.SwitchRow
 import com.blacksingularities.opencall.ui.theme.Palette
 import com.blacksingularities.opencall.ui.theme.reactive
-import kotlin.math.absoluteValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -157,7 +158,7 @@ fun ContactInfoScreen(vm: AppViewModel, contactId: Long?, number: String?) {
     }
     LaunchedEffect(showQr) {
         if (!showQr || d == null) return@LaunchedEffect
-        qrText = withContext(Dispatchers.IO) { runCatching { vm.contactsRepo.fullDraft(d.id) }.getOrNull()?.let { VCard.write(it.copy(note = "")) } }
+        qrText = withContext(Dispatchers.IO) { runCatching { vm.contactsRepo.fullDraft(d.id) }.getOrNull()?.let { VCard.write(it.copy(note = "", photo = null)) } }
         if (qrText == null) {
             showQr = false
             vm.toast(tr("Nie udało się przygotować kodu QR"))
@@ -302,7 +303,10 @@ fun ContactInfoScreen(vm: AppViewModel, contactId: Long?, number: String?) {
             if (work.isNotEmpty()) {
                 Group(tr("Praca")) {
                     d.organization?.let { ActionRow(Icons.Rounded.Business, it, listOfNotNull(d.title, d.department).joinToString(" · ").ifBlank { tr("Firma") }, onLongClick = { fieldMenu = it }) { fieldMenu = it } }
-                    if (d.organization == null && d.title != null) ActionRow(Icons.Rounded.Business, d.title, tr("Stanowisko"), onLongClick = { fieldMenu = d.title }) { fieldMenu = d.title }
+                    if (d.organization == null) {
+                        d.title?.let { ActionRow(Icons.Rounded.Business, it, tr("Stanowisko"), onLongClick = { fieldMenu = it }) { fieldMenu = it } }
+                        d.department?.let { ActionRow(Icons.Rounded.Business, it, tr("Dział"), onLongClick = { fieldMenu = it }) { fieldMenu = it } }
+                    }
                     d.jobDescription?.let { ActionRow(Icons.AutoMirrored.Rounded.Notes, it, tr("Opis stanowiska"), onLongClick = { fieldMenu = it }) { fieldMenu = it } }
                 }
             }
@@ -446,6 +450,13 @@ fun ContactInfoScreen(vm: AppViewModel, contactId: Long?, number: String?) {
             }
         }
 
+        if (numbers.isNotEmpty()) {
+            Group(tr("Notatki do rozmów")) {
+                vm.notesFor(numbers).forEach { n -> ActionRow(Icons.Rounded.EditNote, n.text, Format.full(n.at)) { vm.noteEdit = n.number to n } }
+                ActionRow(Icons.Rounded.Add, tr("Dodaj notatkę"), tr("Zostaje w tej aplikacji, nie trafia do konta kontaktu")) { withNumber { vm.noteEdit = it to null } }
+            }
+        }
+
         // ---- Połączone kontakty -------------------------------------------------------------------
         if (d != null) {
             Group(tr("Połączone kontakty")) {
@@ -487,6 +498,7 @@ fun ContactInfoScreen(vm: AppViewModel, contactId: Long?, number: String?) {
                 ActionRow(Icons.Rounded.Person, tr("Dodaj do istniejącego kontaktu")) { addTo = true }
                 ActionRow(Icons.Rounded.ContentCopy, tr("Kopiuj numer")) { vm.copy(number) }
             }
+            (history.firstOrNull()?.number ?: numbers.firstOrNull())?.let { CallbackRow(vm, it) }
             numbers.forEach { n ->
                 val blocked = vm.isBlocked(n)
                 ActionRow(
@@ -568,10 +580,10 @@ fun ContactInfoScreen(vm: AppViewModel, contactId: Long?, number: String?) {
         }
     }
     if (linkWith && d != null) {
-        val list = vm.contacts.filter { it.id != d.id }.take(300)
-        ChoiceDialog(tr("Połącz z kontaktem"), list.map { Icons.Rounded.Person to it.name }, onDismiss = { linkWith = false }, subtitle = tr("Oba wpisy będą widoczne jako jeden kontakt. Dane nie są usuwane.")) { i ->
+        val list = remember(vm.contacts, d.id) { vm.contacts.filter { it.id != d.id } }
+        ContactPicker(list, tr("Połącz z kontaktem"), onDismiss = { linkWith = false }, subtitle = tr("Oba wpisy będą widoczne jako jeden kontakt. Dane nie są usuwane.")) { c, _ ->
             linkWith = false
-            vm.mergeContacts(listOf(d.id, list[i].id))
+            vm.mergeContacts(listOf(d.id, c.id))
             reloadKey++
         }
     }
@@ -592,10 +604,9 @@ fun ContactInfoScreen(vm: AppViewModel, contactId: Long?, number: String?) {
         }
     }
     if (addTo && number != null) {
-        val sorted = vm.contacts
-        ChoiceDialog(tr("Dodaj do kontaktu"), sorted.take(200).map { Icons.Rounded.Person to it.name }, onDismiss = { addTo = false }, subtitle = tr("Numer {0}", PhoneText.pretty(number))) { i ->
+        ContactPicker(vm.contacts, tr("Dodaj do kontaktu"), onDismiss = { addTo = false }, subtitle = tr("Numer {0}", PhoneText.pretty(number))) { c, _ ->
             addTo = false
-            vm.addNumberTo(sorted[i].id, number)
+            vm.addNumberTo(c.id, number)
         }
     }
     if (confirmDelete && d != null) {
@@ -648,7 +659,7 @@ private fun StatTile(value: String, label: String, modifier: Modifier = Modifier
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = fg)
-        Text(label, fontSize = 10.sp, color = if (selected) Palette.Ink else Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = 11.sp, color = if (selected) Palette.Ink else Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

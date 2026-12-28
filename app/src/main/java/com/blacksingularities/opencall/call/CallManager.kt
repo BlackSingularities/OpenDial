@@ -54,6 +54,8 @@ data class CallView(
     val wifi: Boolean = false,
     /** Dźwięk HD (zwykle VoLTE lub VoWiFi). */
     val hd: Boolean = false,
+    /** Chwila rozłączenia (0 – trwa): licznik czasu zatrzymuje się na niej. */
+    val endedAt: Long = 0L,
 ) {
     val title: String get() = name ?: number.ifBlank { "" }
     val ringing: Boolean get() = state == Call.STATE_RINGING
@@ -75,10 +77,12 @@ object CallManager {
     private val calls = ArrayList<Call>()
     private val callers = ConcurrentHashMap<String, ContactsRepo.CallerId>()
     private val wasActive = HashSet<Call>()
+    /** Kiedy połączenie zaczęło się kończyć – czas rozmowy nie może rosnąć, gdy sieć jeszcze zwalnia łącze. */
+    private val endTimes = HashMap<Call, Long>()
     private var sims: List<com.blacksingularities.opencall.data.SimAccount> = emptyList()
 
     /** Numer agenta AI i to, kogo właśnie przełącza – połączenie od niego nie jest „nieznanym numerem”. */
-    private var agentNumber = ""
+    private var ai = com.blacksingularities.opencall.ai.AiScreening()
     private var agentCaller: String? = null
 
     var service: CallService? = null
@@ -102,6 +106,7 @@ object CallManager {
     private val callback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
             if (state == Call.STATE_ACTIVE && wasActive.add(call)) onConnected(call)
+            if (state == Call.STATE_DISCONNECTING || state == Call.STATE_DISCONNECTED) endTimes.putIfAbsent(call, System.currentTimeMillis())
             if (state == Call.STATE_DISCONNECTED) onDisconnected(call)
             changed()
         }
@@ -110,6 +115,11 @@ object CallManager {
         override fun onParentChanged(call: Call, parent: Call?) = changed()
         override fun onConferenceableCallsChanged(call: Call, conferenceableCalls: MutableList<Call>) = changed()
         override fun onCallDestroyed(call: Call) = changed()
+
+        override fun onPostDialWait(call: Call, remainingPostDialSequence: String?) {
+            postDial = remainingPostDialSequence?.takeIf { it.isNotBlank() }?.let { call to it }
+            changed()
+        }
 
         override fun onRttStatusChanged(call: Call, enabled: Boolean, rttCall: Call.RttCall?) {
             if (enabled && rttCall != null) startRttReader(call, rttCall)
@@ -124,6 +134,17 @@ object CallManager {
             changed()
         }
         override fun onRttModeChanged(call: Call, mode: Int) = changed()
+    }
+
+    /** Cyfry po „;” w numerze czekające na zgodę (połączenie i to, co zostało do wysłania). */
+    var postDial: Pair<Call, String>? = null
+        private set
+
+    fun answerPostDial(send: Boolean) {
+        val (call, _) = postDial ?: return
+        postDial = null
+        runCatching { call.postDialContinue(send) }
+        changed()
     }
 
     // ---- RTT (tekst w czasie rzeczywistym) ---------------------------------------------------
@@ -228,7 +249,11 @@ object CallManager {
         wasActive.remove(call)
         rttLines.remove(call)
         rttReaders.remove(call)?.interrupt()
+        endTimes.remove(call)
         if (rttRequest?.first == call) rttRequest = null
+        if (postDial?.first == call) postDial = null
+        // Nazwy rozmówców tylko na czas rozmów: kontakt mógł się w międzyczasie zmienić.
+        if (calls.isEmpty()) callers.clear()
         changed()
     }
 
@@ -243,14 +268,13 @@ object CallManager {
     }
 
     private fun readAgent(context: Context, number: String) {
-        val ai = SettingsStore(context).load().ai
-        agentNumber = if (ai.enabled) ai.agentNumber else ""
+        ai = SettingsStore(context).load().ai
         if (!isAgent(number)) return
         val live = AiLog(context).load().firstOrNull { it.open }
         agentCaller = live?.caller ?: live?.number?.takeIf { it.isNotBlank() }?.let { PhoneText.pretty(it) }
     }
 
-    private fun isAgent(number: String) = agentNumber.isNotBlank() && PhoneText.sameNumber(number, agentNumber)
+    private fun isAgent(number: String) = ai.isAgent(number)
 
     private fun resolveCaller(context: Context, number: String) {
         if (number.isBlank() || callers.containsKey(number)) return
@@ -295,6 +319,7 @@ object CallManager {
             accountLabel = account,
             disconnect = d.disconnectCause,
             wifi = d.hasProperty(Call.Details.PROPERTY_WIFI),
+            endedAt = endTimes[call] ?: 0L,
             hd = d.hasProperty(Call.Details.PROPERTY_HIGH_DEF_AUDIO),
             rtt = call.isRttActive,
             rttCapable = d.hasProperty(Call.Details.PROPERTY_RTT) || rttSupported(d.accountHandle),
@@ -329,8 +354,11 @@ object CallManager {
     /** Karty do wyboru dla połączenia czekającego na kartę SIM. */
     fun accountChoices(call: Call): List<Dialer.AccountChoice> = appContext?.let { Dialer.accountChoices(it, call) }.orEmpty()
 
-    /** Odpowiedź na pytanie Telecomu o kartę SIM; [setDefault] = false, bo domyślną ustawia się w ustawieniach. */
-    fun selectAccount(call: Call, choice: Dialer.AccountChoice) = call.phoneAccountSelected(choice.handle, false)
+    /** Odpowiedź na pytanie Telecomu o kartę SIM; [remember] – odtąd karta domyślna OpenDial (bez zmiany ustawień systemu). */
+    fun selectAccount(call: Call, choice: Dialer.AccountChoice, remember: Boolean = false) {
+        call.phoneAccountSelected(choice.handle, false)
+        if (remember) appContext?.let { ctx -> SettingsStore(ctx).run { save(load().copy(defaultSim = choice.handle.id)) } }
+    }
 
     fun hasCalls(): Boolean = snapshot().isNotEmpty()
 
@@ -354,8 +382,14 @@ object CallManager {
 
     /** Odbiera nowe połączenie, kończąc bieżące („Zakończ i odbierz”). */
     fun endAndAnswer(ringing: Call) {
-        calls.filter { it != ringing && it.parent == null }.forEach { it.disconnect() }
-        answer(ringing)
+        val others = calls.filter { it != ringing && it.parent == null }
+        others.forEach { it.disconnect() }
+        // Odebranie przed końcem rozłączania zawiesiłoby starą rozmowę albo przepadło – czekamy do 3 s.
+        scope.launch {
+            var tries = 30
+            while (tries-- > 0 && others.any { it in calls && it.stateCompat != Call.STATE_DISCONNECTED }) delay(100)
+            if (ringing in calls && ringing.stateCompat == Call.STATE_RINGING) answer(ringing)
+        }
     }
 
     /** Odbiera nowe połączenie, zawieszając bieżące („Zawieś i odbierz”). */

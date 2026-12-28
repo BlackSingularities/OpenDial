@@ -70,6 +70,7 @@ Aby OpenDial obsługiwał ekran rozmowy, odbieranie, blokowanie i powiadomienia 
 - Szczegóły wpisu: wszystkie połączenia z numerem, czas trwania, karta SIM, lokalizacja numeru.
 - Dotknięcie wpisu konfigurowalne: rozwinięcie, połączenie albo szczegóły.
 - **Poczta głosowa** – odsłuch nagrań prosto z listy, gdy operator dostarcza je do telefonu (wizualna poczta głosowa).
+- **Notatki do rozmów** – także w trakcie połączenia – i przypomnienie **„Oddzwoń później”** o wybranej porze.
 - Usuwanie pojedynczych wpisów, całej historii numeru lub całego rejestru; eksport do CSV (średnik i BOM – otwiera się w Excelu i Arkuszach bez kreatora importu).
 - Powiadomienia o nieodebranych z oddzwonieniem i SMS-em jednym dotknięciem.
 
@@ -81,7 +82,7 @@ Aby OpenDial obsługiwał ekran rozmowy, odbieranie, blokowanie i powiadomienia 
 - **Kontakty na karcie SIM** (Android 12+): zapis, edycja i usuwanie nazwy i numeru na samej karcie przez `SimPhonebookContract`, z licznikami miejsca (polskie znaki zajmują więcej) i odczytem kontrolnym po zapisie. Pomysł zapisu z weryfikacją na karcie podsunął Ami982, autor aplikacji Kontakty SIM.
 - **Dzwonek na kontakt**, blokowanie osoby, udostępnianie jako vCard, pokazanie adresu na mapie.
 - **Duplikaty** – wyszukiwanie kontaktów o tym samym numerze lub nazwie i scalanie ich (bez usuwania danych).
-- **Kopia zapasowa**: eksport i import `.vcf` (Google, iPhone, Outlook) z pominięciem kontaktów, które już są w telefonie.
+- **Kopia zapasowa**: pełny plik `.zip` (kontakty ze zdjęciami i grupami, ustawienia, blokady, notatki), na życzenie zapisywany co tydzień do wybranego folderu, oraz eksport i import `.vcf` (Google, iPhone, Outlook) z pominięciem kontaktów, które już są w telefonie.
 - Zaznaczanie wielu kontaktów: usuwanie, udostępnianie, dodawanie do ulubionych.
 
 ### Blokowanie i filtry
@@ -138,11 +139,17 @@ Platforma nalicza opłaty za minuty, a operator może doliczyć przekierowanie. 
 `verdict` to `important`, `message` albo `spam`.
 
 ### Aktualizacje
-Aplikacja sprawdza **GitHub Releases** przy uruchomieniu (najwyżej raz na 6 godzin), pokazuje opis wydania, pobiera APK z pokazanym postępem i instaluje je – bez sklepu i bez konta. Sprawdzanie można wyłączyć i uruchamiać ręcznie w ustawieniach.
+Aplikacja sprawdza najnowsze wydanie przez **redzikowski.com** (kopia GitHub Releases) przy uruchomieniu, najwyżej raz na 6 godzin, pobiera APK z pokazanym postępem, sprawdza jego rozmiar, wersję i podpis i instaluje je – bez sklepu i bez konta. Sprawdzanie można wyłączyć i uruchamiać ręcznie w ustawieniach.
 
 ## Prywatność
 
-Aplikacja nie ma reklam, analityki ani kont. Kontakty i historia połączeń nie opuszczają telefonu; z internetem łączy się po najnowsze wydanie i APK z GitHuba, a jeśli włączysz asystenta AI, także z wybraną platformą. Wtedy rozmowy z nieznanymi numerami, ich transkrypcje i Twój numer trafiają na Twoje konto u tej platformy. Klucz API jest szyfrowany w Android Keystore, a klucz i historia asystenta nie wchodzą do kopii zapasowej. Eksporty (vCard, CSV) zapisujesz sam, w wybranym miejscu.
+Aplikacja nie ma reklam, analityki ani kont. Kontakty i historia połączeń nie opuszczają telefonu. Z internetem łączy się w trzech sytuacjach:
+
+- **aktualizacje** – zapytanie o wersję i pobranie APK z redzikowski.com (serwer widzi adres IP i wersję aplikacji); sprawdzanie można wyłączyć,
+- **zgłoszenia i raporty awarii** – trafiają na redzikowski.com dopiero, gdy sam je wyślesz; adres e-mail jest opcjonalny,
+- **asystent AI** – tylko jeśli go włączysz, z wybraną platformą.
+
+Przy włączonym asystencie rozmowy z nieznanymi numerami, ich transkrypcje i Twój numer trafiają na Twoje konto u tej platformy. Klucz API jest szyfrowany w Android Keystore, a klucz i historia asystenta nie wchodzą do kopii zapasowej. Eksporty i kopie trafiają tylko w miejsce, które wskażesz, i nie są szyfrowane.
 
 ## Architektura
 
@@ -152,7 +159,10 @@ app/src/main/java/com/blacksingularities/opencall/
                AiLog, SecretStore – asystent AI i platformy agentów głosowych
   call/        CallService (InCallService), CallManager, CallActivity, ScreeningService,
                CallNotifications, Dialer, Receivers – telefonia i powiadomienia
-  data/        ContactsRepo, CallLogRepo, BlockRepo, Settings, VCard, PhoneText, Models
+  data/        ContactsRepo, CallLogRepo, BlockRepo, Settings, VCard, PhoneText, Models,
+               Backup (pełna i automatyczna kopia), ContactImport, CallNotes
+  launcher/    skróty z ikony i widżet ulubionych
+  reminders/   urodziny i „oddzwoń później”
   ui/          AppRoot (nawigacja), AppViewModel (stan aplikacji), InCallScreen, Keypad,
                Avatar, Format, UpdateBanner, components/, screens/, theme/ (styl „glass”)
   i18n/        I18n, En – polskie teksty w kodzie, angielskie w mapie
@@ -165,6 +175,7 @@ Warstwa danych nie ma Androida tam, gdzie nie musi: `PhoneText`, `VCard`, `Updat
 
 ```bash
 ./gradlew :app:testDebugUnitTest          # testy jednostkowe
+./gradlew :app:lintDebug                  # analiza kodu (błąd przerywa budowanie)
 ./gradlew :app:assembleDebug              # APK do debugowania
 ./gradlew :app:assembleRelease -PversionName=0.1.0 -PversionCode=1
 ```
@@ -182,7 +193,7 @@ Wydania z CI podpisuje klucz PKCS12 przechowywany w sekretach repozytorium:
 | `SIGNING_KEY_PASSWORD` | hasło klucza |
 | `SIGNING_KEY_ALIAS` | alias klucza (`opencall`) |
 
-Bez tych sekretów CI nadal zbuduje APK – podpisze je kluczem debug, ale wtedy aktualizacja „na wierzch” nie będzie możliwa.
+Bez klucza CI przerywa wydanie: APK z podpisem debug nie dałoby się zainstalować jako aktualizacja. Testy i lint działają przy każdym wypchnięciu do `main` i w pull requestach, bez sekretów.
 
 ## Licencja
 
